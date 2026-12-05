@@ -102,8 +102,40 @@ pub fn sobrescrever_arquivo(original: &Path, alterado: &Path) -> SpedResult<()> 
     Ok(())
 }
 
+/// Constrói o leitor CSV padrão do projeto com buffer otimizado.
+pub fn build_csv_reader(path: &Path) -> SpedResult<csv::Reader<BufReader<File>>> {
+    let file = File::open(path).map_err(|e| SpedError::IoReader {
+        source: e,
+        arquivo: path.to_path_buf(),
+    })?;
+
+    Ok(csv::ReaderBuilder::new()
+        .delimiter(b';')
+        .has_headers(true)
+        .flexible(false)
+        .trim(csv::Trim::All)
+        .quoting(true)
+        .double_quote(true)
+        .buffer_capacity(BUFFER)
+        .from_reader(BufReader::new(file)))
+}
+
+/// Deserializa um `StringRecord` para `Colunas` com contexto detalhado de erro.
+pub fn deserialize_colunas<'a>(
+    record: &'a csv::StringRecord,
+    path: &Path,
+) -> SpedResult<Colunas<'a>> {
+    record
+        .deserialize(None)
+        .map_err(|e| SpedError::CsvDetailed {
+            arquivo: path.to_path_buf(),
+            linha_numero: record.position().map(|p| p.line()).unwrap_or(0),
+            conteudo: record.iter().collect::<Vec<_>>().join(";"),
+            erro: e.to_string(),
+        })
+}
+
 /// Processa o enriquecimento do arquivo CSV (Passagem 2).
-/// Utiliza a Abordagem 1: Deserialização direta para a struct Colunas.
 pub fn enriquecer_arquivo(
     config: &Config,
     info: &mut Informacoes,
@@ -115,31 +147,27 @@ pub fn enriquecer_arquivo(
     let input_path = &config.doc_path;
     let output_path = input_path.with_extension("modificado.csv");
 
-    // 1. Configurar Reader com buffer otimizado
-    let file_in = File::open(input_path).map_err(|e| SpedError::IoReader {
-        source: e,
-        arquivo: input_path.clone(),
-    })?;
-
-    let mut rdr = csv::ReaderBuilder::new()
-        .delimiter(b';')
-        .has_headers(true)
-        .trim(csv::Trim::All)
-        .buffer_capacity(BUFFER)
-        .from_reader(BufReader::new(file_in));
+    let mut rdr = build_csv_reader(input_path)?;
+    let headers = rdr.headers()?.clone();
 
     // Inicializa contador (considerando header se existir)
-    info.numero_total_de_linhas = if rdr.has_headers() { 1 } else { 0 };
+    info.numero_total_de_linhas = if headers.is_empty() { 0 } else { 1 };
 
-    // 2. Configurar Writer com buffer otimizado
+    // Importante: has_headers(false) porque o cabeçalho é escrito explicitamente antes do loop.
+    // Com has_headers(true), csv::Writer só emitiria o cabeçalho na primeira chamada a serialize(),
+    // fazendo linhas anteriores gravadas via write_record() aparecerem antes do cabeçalho.
     let file_out = File::create(&output_path)?;
     let mut wtr = csv::WriterBuilder::new()
         .delimiter(b';')
-        .has_headers(true)
+        .has_headers(false)
         .quote_style(csv::QuoteStyle::Necessary)
         .double_quote(true)
         .buffer_capacity(BUFFER)
         .from_writer(BufWriter::new(file_out));
+
+    if !headers.is_empty() {
+        wtr.write_record(&headers)?;
+    }
 
     let mut alteracoes_realizadas = 0;
 
@@ -149,16 +177,7 @@ pub fn enriquecer_arquivo(
     while rdr.read_record(&mut record)? {
         info.numero_total_de_linhas += 1;
 
-        // Deserialização "Zero-Copy": os campos da struct Colunas aponta para dentro do 'record'
-        // Deserialização com captura detalhada de erro
-        let mut row: Colunas = record
-            .deserialize(None)
-            .map_err(|e| SpedError::CsvDetailed {
-                arquivo: input_path.to_path_buf(),
-                linha_numero: record.position().map(|p| p.line()).unwrap_or(0),
-                conteudo: record.iter().collect::<Vec<_>>().join(";"),
-                erro: e.to_string(),
-            })?;
+        let mut row = deserialize_colunas(&record, input_path)?;
 
         let mut mudou = false;
 
@@ -197,3 +216,7 @@ pub fn enriquecer_arquivo(
 
     Ok((output_path, alteracoes_realizadas))
 }
+
+#[cfg(test)]
+#[path = "tests/enriquecer_csv_tests.rs"]
+mod enriquecer_csv_tests;

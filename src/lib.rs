@@ -11,4 +11,4 @@ pub use self::{
     args::*, chave::*, colunas::*, error::*, informacoes::*, processor::*, regex::*, utils::*,
 };
 
-pub const BUFFER: usize = 1014 * 1024; // 1MB
+pub const BUFFER: usize = 1024 * 1024; // 1MB

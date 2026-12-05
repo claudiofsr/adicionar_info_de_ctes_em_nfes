@@ -6,9 +6,6 @@ pub type SpedResult<T> = Result<T, SpedError>;
 
 #[derive(Error, Debug)]
 pub enum SpedError {
-    #[error("Erro de configuração: {0}")]
-    Config(String),
-
     #[error("Erro no processamento CSV: {0}")]
     Csv(#[from] csv::Error),
 
@@ -25,18 +22,12 @@ pub enum SpedError {
         erro: String,
     },
 
-    #[error("Arquivo <{arquivo}> contém colunas repetidas: <{coluna}> no arquivo <{arquivo}>")]
-    DuplicateColumnName { arquivo: PathBuf, coluna: String },
-
     #[error(
         "Arquivo EFD não definido ou inválido!\n\
         Exemplo:\n\
-        reter_linhas_com_info_das_chaves -n 15 -e 'Info do Contribuinte EFD Contribuicoes.csv'"
+        adicionar_info_de_ctes_em_nfes -d 'Info da Receita sobre o Contribuinte.csv'"
     )]
     EfdFileNotFound,
-
-    #[error("Arquivo <{arquivo}> contém colunas com nome em branco!")]
-    EmptyColumnName { arquivo: PathBuf },
 
     #[error("Erro de I/O: {0}")]
     Io(#[from] io::Error),
@@ -51,7 +42,4 @@ pub enum SpedError {
         source: io::Error,
         arquivo: PathBuf,
     },
-
-    #[error("Regex Error: {0}")]
-    Regex(#[from] regex::Error),
 }

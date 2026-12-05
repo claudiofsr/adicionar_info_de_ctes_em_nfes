@@ -1,14 +1,14 @@
 use serde::Serialize;
 use std::fmt;
-const NUN_DIGITOS: usize = 44;
+const NUM_DIGITOS: usize = 44;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Chave([u8; NUN_DIGITOS]);
+pub struct Chave([u8; NUM_DIGITOS]);
 
 impl Default for Chave {
     fn default() -> Self {
         // Inicializa o array de 44 bytes com zeros
-        Chave([0u8; NUN_DIGITOS])
+        Chave([0u8; NUM_DIGITOS])
     }
 }
 
@@ -29,11 +29,11 @@ impl Chave {
         // Otimização de Atalho (Pre-flight check):
         // Se a string tem menos de 44 bytes, é matematicamente impossível
         // conter 44 dígitos. Saímos sem processar nada.
-        if s.len() < NUN_DIGITOS {
+        if s.len() < NUM_DIGITOS {
             return None;
         }
 
-        let mut arr = [0u8; NUN_DIGITOS];
+        let mut arr = [0u8; NUM_DIGITOS];
         let mut count = 0;
 
         // s.bytes() é um iterador de u8, extremamente eficiente.
@@ -49,7 +49,7 @@ impl Chave {
             // Se b for menor que '0' ou maior que '9', o wrapping_sub resultará em um número grande (u8).
             if b.wrapping_sub(b'0') < 10 {
                 // O check 'count < 44' permite ao compilador remover o bounds check de arr[count]
-                if count < NUN_DIGITOS {
+                if count < NUM_DIGITOS {
                     // Otimização de índice: o compilador consegue provar que count não estoura
                     // porque checamos count < 44 logo acima.
                     arr[count] = b;
@@ -62,7 +62,7 @@ impl Chave {
         }
 
         // Validação final: precisa ter exatamente 44
-        if count == NUN_DIGITOS {
+        if count == NUM_DIGITOS {
             Some(Chave(arr))
         } else {
             None
@@ -140,5 +140,30 @@ impl<'de> serde::Deserialize<'de> for Chave {
             }
         }
         deserializer.deserialize_str(ChaveVisitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chave_valida_nfe_e_cte_com_ruido() {
+        let nfe = Chave::new(" '11111111111111111111550000000000000000000001' ").unwrap();
+        assert!(nfe.is_nfe());
+        assert!(!nfe.is_cte());
+        assert_eq!(nfe.as_str(), "11111111111111111111550000000000000000000001");
+
+        let cte = Chave::new("[22222222222222222222570000000000000000000002]").unwrap();
+        assert!(cte.is_cte());
+        assert!(!cte.is_nfe());
+    }
+
+    #[test]
+    fn chave_invalida_rejeitada() {
+        assert!(Chave::new("123").is_none());
+        assert!(Chave::new(&"1".repeat(43)).is_none());
+        assert!(Chave::new(&"1".repeat(45)).is_none());
+        assert!(Chave::new(&"a".repeat(44)).is_none());
     }
 }

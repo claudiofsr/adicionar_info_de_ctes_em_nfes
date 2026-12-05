@@ -63,27 +63,22 @@ impl Config {
     /// - `value`: O dado a ser injetado (ignora se estiver vazio).
     /// - `label`: O prefixo da informação (ex: "CT-e" ou "NF-e").
     #[inline]
-    pub fn append<'a>(&self, field: &mut Cow<'a, str>, value: &str, label: &str) {
-        // Otimização: se o valor de origem for vazio, não há o que adicionar
+    pub fn append(&self, field: &mut Cow<'_, str>, value: &str, label: &str) {
         let value = value.trim();
         if value.is_empty() {
             return;
         }
 
-        // Definimos o artigo ("da" para NF-e, "do" para o restante)
         let artigo = if label == "NF-e" { 'a' } else { 'o' };
-        let sufixo = format!(" [Info d{} {}: {}]", artigo, label, value);
 
-        // Cálculo de tamanho Unicode-aware sem alocar String.
-        // O sufixo segue o padrão: " [Info dX YYY: ZZZ]"
-        // Constantes: " [Info d" (9) + " " (1) + ": " (2) + "]" (1) = 13 caracteres fixos
-        // Variáveis: artigo (1) + label.len + value.len
+        // Cálculo de tamanho Unicode-aware sem alocar String intermediária.
+        // Padrão: " [Info dX YYY: ZZZ]" -> " [Info d" (8) + artigo (1) + " " (1) + ": " (2) + "]" (1) = 13 fixos
         let tamanho_atual = field.chars().count();
-        let tamanho_sufixo = 14 + label.chars().count() + value.chars().count();
+        let tamanho_sufixo = 13 + label.chars().count() + value.chars().count();
 
-        if tamanho_atual + tamanho_sufixo < self.max_char {
-            // Se o campo for Borrowed, to_mut() faz o clone para String apenas aqui
-            field.to_mut().push_str(&sufixo);
+        if tamanho_atual + tamanho_sufixo <= self.max_char {
+            use std::fmt::Write;
+            let _ = write!(field.to_mut(), " [Info d{} {}: {}]", artigo, label, value);
         }
     }
 }
@@ -105,4 +100,27 @@ pub fn get_config() -> SpedResult<Config> {
         no_prompt: args.no_prompt,
         verbose: args.verbose,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_respeita_artigo_vazio_e_limite() {
+        let cfg = Config {
+            max_char: 40,
+            ..Default::default()
+        };
+
+        let mut campo = Cow::Borrowed("Base");
+        cfg.append(&mut campo, "   ", "NF-e");
+        assert_eq!(campo, "Base");
+
+        cfg.append(&mut campo, "Valor", "NF-e");
+        assert_eq!(campo, "Base [Info da NF-e: Valor]");
+
+        cfg.append(&mut campo, "MuitoGrandeParaCaber", "CT-e");
+        assert_eq!(campo, "Base [Info da NF-e: Valor]");
+    }
 }

@@ -1,5 +1,4 @@
 use rayon::prelude::*;
-use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Display,
@@ -8,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use crate::{Chave, KeyMap, SpedError, SpedResult, fmt_milhares};
+use crate::{Chave, KeyMap, RE_CHAVE_WORD, SpedError, SpedResult, fmt_milhares};
 
 // O estado (os HashMaps) deve ser uma struct separada ou variáveis no main
 #[derive(Debug, Default)]
@@ -77,17 +76,15 @@ impl Informacoes {
 
         let reader = BufReader::new(file);
 
-        // Compila o regex apenas uma vez.
-        // \b garante que pegamos apenas sequências de 44 dígitos isoladas.
-        let re = Regex::new(r"\b\d{44}\b")?;
-
         let hash: KeyMap = reader
             .lines()
             .par_bridge() // Transforma o iterador sequencial em paralelo
             .filter_map(|line_result| {
                 let line = line_result.ok()?;
                 // Coleta todas as chaves da linha
-                let mut chaves = re.find_iter(&line).filter_map(|m| Chave::new(m.as_str()));
+                let mut chaves = RE_CHAVE_WORD
+                    .find_iter(&line)
+                    .filter_map(|m| Chave::new(m.as_str()));
 
                 let cte = chaves.next()?;
                 if !cte.is_cte() {
@@ -128,7 +125,6 @@ impl Informacoes {
         })?;
 
         let reader = BufReader::new(file);
-        let re = Regex::new(r"\b\d{44}\b")?;
 
         // Utilizamos try_fold para construir sub-mapas em cada thread
         // e try_reduce para mesclá-los de forma eficiente.
@@ -141,7 +137,9 @@ impl Informacoes {
                     let line = line_result?;
 
                     // Extrai chaves e converte para a struct Chave (ignora as inválidas)
-                    let mut matches = re.find_iter(&line).filter_map(|m| Chave::new(m.as_str()));
+                    let mut matches = RE_CHAVE_WORD
+                        .find_iter(&line)
+                        .filter_map(|m| Chave::new(m.as_str()));
 
                     // Esperamos pelo menos duas chaves válidas na linha
                     if let (Some(cte), Some(comp)) = (matches.next(), matches.next()) {
@@ -376,5 +374,48 @@ impl Informacoes {
             label,
             path
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write, path::PathBuf};
+
+    struct TempGuard(Vec<PathBuf>);
+    impl Drop for TempGuard {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = fs::remove_file(p);
+            }
+        }
+    }
+
+    #[test]
+    fn from_files_propaga_transitividade_e_indice_invertido() {
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let p_cte_nfes = dir.join(format!("test_cte_nfes_{pid}.txt"));
+        let p_comp = dir.join(format!("test_cte_comp_{pid}.txt"));
+        let _guard = TempGuard(vec![p_cte_nfes.clone(), p_comp.clone()]);
+
+        let cte_a = "11111111111111111111570000000000000000000001";
+        let cte_b = "22222222222222222222570000000000000000000002";
+        let nfe_1 = "33333333333333333333550000000000000000000003";
+
+        writeln!(fs::File::create(&p_cte_nfes).unwrap(), "{cte_a};{nfe_1}").unwrap();
+        writeln!(fs::File::create(&p_comp).unwrap(), "{cte_a};{cte_b}").unwrap();
+
+        let info = Informacoes::from_files(
+            p_cte_nfes.to_string_lossy().into_owned(),
+            p_comp.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+
+        let k_cte_b = Chave::new(cte_b).unwrap();
+        let k_nfe_1 = Chave::new(nfe_1).unwrap();
+
+        assert!(info.cte_nfes.get(&k_cte_b).unwrap().contains(&k_nfe_1));
+        assert!(info.nfe_ctes.get(&k_nfe_1).unwrap().contains(&k_cte_b));
     }
 }
