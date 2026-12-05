@@ -29,11 +29,18 @@ pub enum SpedError {
     )]
     EfdFileNotFound,
 
+    #[error(
+        "Cabeçalho CSV inválido ou fora de ordem!\n\
+        Arquivo: <{arquivo}>\n\
+        Detalhe: {detalhe}"
+    )]
+    InvalidHeader { arquivo: PathBuf, detalhe: String },
+
     #[error("Erro de I/O: {0}")]
     Io(#[from] io::Error),
 
     #[error(
-        "Arquivo EFD não encontrado!\n\
+        "Erro ao abrir arquivo!\n\
         Arquivo: {arquivo:?}\n\
         {source}"
     )]

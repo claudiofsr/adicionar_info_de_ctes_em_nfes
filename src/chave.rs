@@ -84,9 +84,7 @@ impl Chave {
     /// Retorna a chave como string slice (&str) para uso em logs ou formatação
     #[inline]
     pub fn as_str(&self) -> &str {
-        // SAFETY: O construtor `new` garante que apenas dígitos ASCII (0-9) entrem no array.
-        // Dígitos ASCII são UTF-8 válidos.
-        unsafe { std::str::from_utf8_unchecked(&self.0) }
+        std::str::from_utf8(&self.0).expect("Chave contém apenas dígitos ASCII")
     }
 }
 
@@ -115,9 +113,7 @@ impl Serialize for Chave {
         buf[1..45].copy_from_slice(&self.0); // Copia os 44 bytes da chave
         buf[45] = b'\''; // Aspa final
 
-        // Converte o buffer da stack para string slice (&str)
-        // Usamos unchecked porque sabemos que são dígitos ASCII e aspas
-        let s = unsafe { std::str::from_utf8_unchecked(&buf) };
+        let s = std::str::from_utf8(&buf).expect("Buffer da chave contém apenas ASCII");
         serializer.serialize_str(s)
     }
 }

@@ -4,6 +4,7 @@ use std::{
     io::{self, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
 
 use crate::{
@@ -102,14 +103,105 @@ pub fn sobrescrever_arquivo(original: &Path, alterado: &Path) -> SpedResult<()> 
     Ok(())
 }
 
-/// Constrói o leitor CSV padrão do projeto com buffer otimizado.
+static COLUNAS_ESPERADAS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut wtr = csv::WriterBuilder::new()
+        .delimiter(b';')
+        .has_headers(true)
+        .from_writer(Vec::new());
+    wtr.serialize(Colunas::default())
+        .expect("Falha ao serializar cabeçalho esperado de Colunas");
+    let bytes = wtr
+        .into_inner()
+        .expect("Falha ao extrair buffer de cabeçalho de Colunas");
+
+    let mut rdr = csv::ReaderBuilder::new()
+        .delimiter(b';')
+        .has_headers(true)
+        .from_reader(bytes.as_slice());
+
+    rdr.headers()
+        .expect("Falha ao ler cabeçalho gerado de Colunas")
+        .iter()
+        .map(String::from)
+        .collect()
+});
+
+/// Verifica se o cabeçalho do CSV possui exatamente as mesmas colunas e na mesma ordem de `Colunas`.
+pub fn validar_colunas_csv(headers: &csv::StringRecord, path: &Path) -> SpedResult<()> {
+    if headers.is_empty() {
+        return Err(SpedError::InvalidHeader {
+            arquivo: path.to_path_buf(),
+            detalhe: "Arquivo CSV vazio ou sem cabeçalho.".to_string(),
+        });
+    }
+
+    let esperadas = &*COLUNAS_ESPERADAS;
+
+    let mut vistas = HashSet::with_capacity(headers.len());
+    for col in headers {
+        if col.trim().is_empty() {
+            return Err(SpedError::InvalidHeader {
+                arquivo: path.to_path_buf(),
+                detalhe: "Cabeçalho contém coluna com nome em branco.".to_string(),
+            });
+        }
+        if !vistas.insert(col) {
+            return Err(SpedError::InvalidHeader {
+                arquivo: path.to_path_buf(),
+                detalhe: format!("Cabeçalho contém coluna duplicada: '{col}'."),
+            });
+        }
+    }
+
+    let esperadas_set: HashSet<&str> = esperadas.iter().map(String::as_str).collect();
+    let ausentes: Vec<&str> = esperadas
+        .iter()
+        .map(String::as_str)
+        .filter(|c| !vistas.contains(c))
+        .collect();
+    let extras: Vec<&str> = headers
+        .iter()
+        .filter(|c| !esperadas_set.contains(c))
+        .collect();
+
+    if !ausentes.is_empty() || !extras.is_empty() || headers.len() != esperadas.len() {
+        return Err(SpedError::InvalidHeader {
+            arquivo: path.to_path_buf(),
+            detalhe: format!(
+                "Esperado: {} colunas, Encontrado: {} colunas. Ausentes: {:?}. Inesperadas: {:?}.",
+                esperadas.len(),
+                headers.len(),
+                ausentes,
+                extras
+            ),
+        });
+    }
+
+    for (i, (encontrada, esperada)) in headers.iter().zip(esperadas.iter()).enumerate() {
+        if encontrada != esperada {
+            return Err(SpedError::InvalidHeader {
+                arquivo: path.to_path_buf(),
+                detalhe: format!(
+                    "Ordem das colunas diverge na posição {} (1-based): esperado '{}', encontrado '{}'.",
+                    i + 1,
+                    esperada,
+                    encontrada
+                ),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Constrói o leitor CSV padrão do projeto com buffer otimizado e valida o cabeçalho.
 pub fn build_csv_reader(path: &Path) -> SpedResult<csv::Reader<BufReader<File>>> {
     let file = File::open(path).map_err(|e| SpedError::IoReader {
         source: e,
         arquivo: path.to_path_buf(),
     })?;
 
-    Ok(csv::ReaderBuilder::new()
+    let mut rdr = csv::ReaderBuilder::new()
         .delimiter(b';')
         .has_headers(true)
         .flexible(false)
@@ -117,7 +209,11 @@ pub fn build_csv_reader(path: &Path) -> SpedResult<csv::Reader<BufReader<File>>>
         .quoting(true)
         .double_quote(true)
         .buffer_capacity(BUFFER)
-        .from_reader(BufReader::new(file)))
+        .from_reader(BufReader::new(file));
+
+    validar_colunas_csv(rdr.headers()?, path)?;
+
+    Ok(rdr)
 }
 
 /// Deserializa um `StringRecord` para `Colunas` com contexto detalhado de erro.

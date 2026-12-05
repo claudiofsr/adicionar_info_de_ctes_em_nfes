@@ -257,3 +257,102 @@ fn teste_enriquecer_sem_alteracoes_preserva_cabecalho() {
     assert_eq!(output_lines.len(), 2);
     assert!(output_lines[0].starts_with("CNPJ do Contribuinte : NF Item (Todos);"));
 }
+
+fn extrair_headers_padrao() -> Vec<String> {
+    let mut wtr = csv::WriterBuilder::new()
+        .delimiter(b';')
+        .has_headers(true)
+        .from_writer(Vec::new());
+    wtr.serialize(Colunas::default()).unwrap();
+    let bytes = wtr.into_inner().unwrap();
+    let mut rdr = csv::ReaderBuilder::new()
+        .delimiter(b';')
+        .has_headers(true)
+        .from_reader(bytes.as_slice());
+    rdr.headers().unwrap().iter().map(String::from).collect()
+}
+
+fn escrever_header_personalizado(path: &Path, cols: &[String]) {
+    let mut wtr = csv::WriterBuilder::new()
+        .delimiter(b';')
+        .has_headers(false)
+        .from_path(path)
+        .unwrap();
+    wtr.write_record(cols).unwrap();
+    wtr.flush().unwrap();
+}
+
+#[test]
+fn teste_validar_colunas_csv_rejeita_ordem_diferente() {
+    let (input_path, _guard) = new_temp_csv_path("ordem_errada");
+    let mut cols = extrair_headers_padrao();
+    cols.swap(0, 1);
+    escrever_header_personalizado(&input_path, &cols);
+
+    let err = build_csv_reader(&input_path).unwrap_err();
+    match err {
+        SpedError::InvalidHeader { detalhe, .. } => {
+            assert!(detalhe.contains("Ordem das colunas diverge na posição 1"));
+        }
+        other => panic!("Erro inesperado: {other:?}"),
+    }
+}
+
+#[test]
+fn teste_validar_colunas_csv_rejeita_coluna_ausente() {
+    let (input_path, _guard) = new_temp_csv_path("coluna_ausente");
+    let mut cols = extrair_headers_padrao();
+    cols.pop();
+    escrever_header_personalizado(&input_path, &cols);
+
+    let err = build_csv_reader(&input_path).unwrap_err();
+    match err {
+        SpedError::InvalidHeader { detalhe, .. } => {
+            assert!(detalhe.contains("Ausentes:"));
+        }
+        other => panic!("Erro inesperado: {other:?}"),
+    }
+}
+
+#[test]
+fn teste_validar_colunas_csv_rejeita_coluna_duplicada() {
+    let (input_path, _guard) = new_temp_csv_path("coluna_duplicada");
+    let mut cols = extrair_headers_padrao();
+    cols[1] = cols[0].clone();
+    escrever_header_personalizado(&input_path, &cols);
+
+    let err = build_csv_reader(&input_path).unwrap_err();
+    match err {
+        SpedError::InvalidHeader { detalhe, .. } => {
+            assert!(detalhe.contains("duplicada"));
+        }
+        other => panic!("Erro inesperado: {other:?}"),
+    }
+}
+
+#[test]
+fn teste_validar_colunas_csv_rejeita_coluna_em_branco() {
+    let (input_path, _guard) = new_temp_csv_path("coluna_branco");
+    let mut cols = extrair_headers_padrao();
+    cols[0] = String::new();
+    escrever_header_personalizado(&input_path, &cols);
+
+    let err = build_csv_reader(&input_path).unwrap_err();
+    match err {
+        SpedError::InvalidHeader { detalhe, .. } => {
+            assert!(detalhe.contains("em branco"));
+        }
+        other => panic!("Erro inesperado: {other:?}"),
+    }
+}
+
+#[test]
+fn teste_validar_colunas_csv_rejeita_arquivo_vazio() {
+    let (input_path, _guard) = new_temp_csv_path("arquivo_vazio");
+    fs::write(&input_path, "").unwrap();
+
+    assert!(matches!(
+        build_csv_reader(&input_path),
+        Err(SpedError::InvalidHeader { .. })
+    ));
+}

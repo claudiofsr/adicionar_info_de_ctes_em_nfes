@@ -257,7 +257,7 @@ impl<'a> Colunas<'a> {
             return None;
         }
 
-        let s = unsafe { std::str::from_utf8_unchecked(&buf[..pos]) };
+        let s = std::str::from_utf8(&buf[..pos]).ok()?;
         s.parse::<f64>().ok()
     }
 
