@@ -21,7 +21,7 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
             contribuinte_cnpj: "00.000.000/0001-01".into(),
             contribuinte_nome: "EMPRESA FICTICIA CANCELADA LTDA".into(),
             cancelada: "Sim".into(),
-            valor_item: "100,00".into(),
+            valor_item: "100.00".into(),
             chave_de_acesso: "<N/D>".into(),
             ..mock_colunas(chave_cte)
         },
@@ -29,7 +29,7 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
         Colunas {
             contribuinte_cnpj: "00.000.000/0002-02".into(),
             contribuinte_nome: "EMPRESA FICTICIA DESTINO LTDA".into(),
-            valor_item: "1000,00".into(),
+            valor_item: "1000.00".into(),
             ..mock_colunas(chave_nfe)
         },
         // Linha 3 de dados: CT-e ativo, referencia a NF-e no próprio CSV -> serialize()
@@ -37,7 +37,7 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
             contribuinte_cnpj: "00.000.000/0003-03".into(),
             contribuinte_nome: "TRANSPORTADORA FICTICIA SA".into(),
             remetente_cnpj1: "00.000.000/0004-04".into(),
-            valor_item: "250,00".into(),
+            valor_item: "250.00".into(),
             chave_de_acesso: chave_nfe.as_str().into(),
             ..mock_colunas(chave_cte)
         },
@@ -45,7 +45,7 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
         Colunas {
             contribuinte_cnpj: "00.000.000/0005-05".into(),
             cancelada: "Sim".into(),
-            valor_item: "50,00".into(),
+            valor_item: "50.00".into(),
             ..mock_colunas(chave_nfe)
         },
     ];
@@ -96,13 +96,13 @@ fn teste_enriquecer_primeira_linha_modificada_nao_duplica_cabecalho() {
     let rows = vec![
         Colunas {
             contribuinte_cnpj: "00.000.000/0001-00".into(),
-            valor_item: "500,00".into(),
+            valor_item: "500.00".into(),
             ..mock_colunas(chave_nfe)
         },
         Colunas {
             contribuinte_cnpj: "00.000.000/0002-00".into(),
             cancelada: "Sim".into(),
-            valor_item: "100,00".into(),
+            valor_item: "100.00".into(),
             ..mock_colunas(chave_cte)
         },
     ];
@@ -156,7 +156,7 @@ fn teste_enriquecer_sem_alteracoes_preserva_cabecalho() {
     let rows = vec![Colunas {
         contribuinte_cnpj: "00.000.000/0001-00".into(),
         cancelada: "Sim".into(),
-        valor_item: "100,00".into(),
+        valor_item: "100.00".into(),
         ..mock_colunas(chave_nfe)
     }];
     escrever_csv(&input_path, &rows);
@@ -191,18 +191,18 @@ fn teste_relacoes_derivadas_do_csv_sem_arquivos_externos() {
 
     let rows = vec![
         Colunas {
-            valor_item: "1000,00".into(),
+            valor_item: "1000.00".into(),
             ..mock_colunas(nfe)
         },
         Colunas {
-            valor_item: "250,00".into(),
+            valor_item: "250.00".into(),
             chave_de_acesso: format!("'{}'", nfe).into(),
             remetente_cnpj1: "00.000.000/0001-01".into(),
             ..mock_colunas(cte_pai)
         },
         Colunas {
-            valor_item: "80,00".into(),
-            observacoes_gerais: format!("CTe complementar do conhecimento {}", cte_pai).into(),
+            valor_item: "80.00".into(),
+            chave_de_acesso: cte_pai.as_str().into(),
             ..mock_colunas(cte_comp)
         },
     ];
@@ -328,27 +328,27 @@ fn teste_validar_colunas_csv_rejeita_arquivo_vazio() {
     ));
 }
 
-/// Regressão (fix03): a chave deve sair entre aspas simples mesmo em linhas
-/// não modificadas (input com chave sem aspas, simulando export bruto).
+/// Regressão (Mandamento 06): chaves na saída não podem ter aspas nem apóstrofos,
+/// mesmo quando o CSV de entrada legado traz apóstrofos em linhas não modificadas.
 #[test]
-fn teste_chave_uniforme_mesmo_em_linha_nao_modificada() {
-    let (input_path, mut guard) = arquivo_temp("chave_uniforme");
+fn teste_chave_sem_aspas_e_sem_apostrofos_mesmo_em_entrada_legada() {
+    let (input_path, mut guard) = arquivo_temp("chave_sem_apostrofos");
     let out = input_path.with_extension("modificado.csv");
     guard.0.push(out.clone());
 
     let chave = mock_chave("1111111111111111111155");
     let col = Colunas {
         cancelada: "Sim".into(),
-        valor_item: "100,00".into(),
+        valor_item: "100.00".into(),
         ..mock_colunas(chave)
     };
     escrever_csv(&input_path, &[col]);
 
-    // Remove as aspas simples da chave no input (export bruto).
+    // Simula entrada legada com chave envolvida por apóstrofos.
     let raw = fs::read_to_string(&input_path).unwrap();
     fs::write(
         &input_path,
-        raw.replace(&format!("'{}'", chave), chave.as_str()),
+        raw.replace(chave.as_str(), &format!("'{chave}'")),
     )
     .unwrap();
 
@@ -361,23 +361,24 @@ fn teste_chave_uniforme_mesmo_em_linha_nao_modificada() {
         enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
 
     let texto = fs::read_to_string(&out_path).unwrap();
-    assert!(
-        texto.contains(&format!("'{}'", chave)),
-        "chave deve sair uniformemente entre aspas simples"
-    );
+    assert!(texto.contains(chave.as_str()));
+    assert!(!texto.contains(&format!("'{chave}'")));
+    assert!(!texto.contains(&format!("\"{chave}\"")));
 }
 
-/// Regressão (fix04): escapes literais (\n) devem virar espaço, sem sobra final.
+/// Regressão: a higienização de espaços e caracteres de controle é responsabilidade
+/// exclusiva do `read-xml --clean-spaces`; campos originais são preservados intactos.
 #[test]
-fn teste_observacoes_normaliza_escapes_literais() {
-    let (input_path, mut guard) = arquivo_temp("escapes");
+fn teste_campos_originais_preservados_sem_alteracao() {
+    let (input_path, mut guard) = arquivo_temp("preserva_campos");
     let out = input_path.with_extension("modificado.csv");
     guard.0.push(out.clone());
 
     let chave = mock_chave("1111111111111111111155");
+    let texto_obs = "Texto  com   espacos\te\nquebra";
     let col = Colunas {
-        observacoes: r"Texto inicial\nSegunda linha\nFim\n".into(),
-        valor_item: "100,00".into(),
+        observacoes: texto_obs.into(),
+        valor_item: "100.00".into(),
         ..mock_colunas(chave)
     };
     escrever_csv(&input_path, &[col]);
@@ -390,15 +391,18 @@ fn teste_observacoes_normaliza_escapes_literais() {
     let (out_path, _alt) =
         enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
 
-    let texto = fs::read_to_string(&out_path).unwrap();
-    assert!(texto.contains("Texto inicial Segunda linha Fim"));
-    assert!(!texto.contains(r"\n"));
+    let mut rdr = csv::ReaderBuilder::new()
+        .delimiter(b';')
+        .from_path(&out_path)
+        .unwrap();
+    let row: Colunas = rdr.deserialize().next().unwrap().unwrap();
+    assert_eq!(row.observacoes, texto_obs);
 }
 
-/// Regressão (fix05): chave isolada em chave_de_acesso sai citada;
-/// lista de várias chaves permanece inalterada.
+/// Regressão (Mandamento 06): chave isolada legada em `chave_de_acesso` tem apóstrofos
+/// removidos; lista de várias chaves permanece intacta.
 #[test]
-fn teste_chave_isolada_citada_e_lista_preservada() {
+fn teste_chave_isolada_normalizada_sem_apostrofos_e_lista_preservada() {
     let (input_path, mut guard) = arquivo_temp("chave_isolada");
     let out = input_path.with_extension("modificado.csv");
     guard.0.push(out.clone());
@@ -410,13 +414,13 @@ fn teste_chave_isolada_citada_e_lista_preservada() {
 
     let rows = vec![
         Colunas {
-            chave_de_acesso: isolada.as_str().into(),
-            valor_item: "100,00".into(),
+            chave_de_acesso: format!("'{isolada}'").into(),
+            valor_item: "100.00".into(),
             ..mock_colunas(k1)
         },
         Colunas {
             chave_de_acesso: lista.clone().into(),
-            valor_item: "100,00".into(),
+            valor_item: "100.00".into(),
             ..mock_colunas(k2)
         },
     ];
@@ -431,12 +435,130 @@ fn teste_chave_isolada_citada_e_lista_preservada() {
         enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
 
     let texto = fs::read_to_string(&out_path).unwrap();
-    assert!(
-        texto.contains(&format!("'{}'", isolada)),
-        "chave isolada deve sair entre aspas simples"
+    assert!(texto.contains(isolada.as_str()));
+    assert!(!texto.contains(&format!("'{isolada}'")));
+    assert!(texto.contains(&lista));
+}
+
+/// Integração completa com layout real emitido pelo `read-xml -catbr --clean-spaces`:
+/// valores numéricos nativos (1000.00), chaves sem apóstrofos e CT-e complementar
+/// correlacionado na coluna `chave_de_acesso`.
+#[test]
+fn teste_compatibilidade_pipeline_read_xml_e_reter_linhas() {
+    let (input_path, mut guard) = arquivo_temp("compat_pipeline");
+    let out = input_path.with_extension("modificado.csv");
+    guard.0.push(out.clone());
+
+    let nfe = mock_chave("1111111111111111111155");
+    let cte_a = mock_chave("2222222222222222222257");
+    let cte_b = mock_chave("3333333333333333333357");
+
+    let rows = vec![
+        Colunas {
+            valor_item: "1000.00".into(),
+            chave_de_acesso: format!("{cte_a}, {cte_b}").into(),
+            ..mock_colunas(nfe)
+        },
+        Colunas {
+            valor_item: "200.00".into(),
+            chave_de_acesso: format!("{nfe}, {cte_b}").into(),
+            remetente_cnpj1: "00.000.000/0001-01".into(),
+            ..mock_colunas(cte_a)
+        },
+        Colunas {
+            valor_item: "50.00".into(),
+            chave_de_acesso: cte_a.as_str().into(),
+            remetente_cnpj1: "00.000.000/0002-02".into(),
+            ..mock_colunas(cte_b)
+        },
+    ];
+    escrever_csv(&input_path, &rows);
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+
+    let mut info = Informacoes::default();
+    let (cte_info, nfe_info) = get_summaries(&input_path, &config, &mut info).unwrap();
+    let (out_path, alteracoes) =
+        enriquecer_arquivo(&config, &mut info, &cte_info, &nfe_info).unwrap();
+
+    assert_eq!(alteracoes, 3);
+    assert_eq!(info.nfe_ctes[&nfe], HashSet::from([cte_a, cte_b]));
+
+    let texto = fs::read_to_string(&out_path).unwrap();
+    assert!(texto.contains("2 CTes:"));
+    assert!(texto.contains("de valor total = 250.00"));
+    assert!(!texto.contains(&format!("'{nfe}'")));
+    assert!(!texto.contains(&format!("'{cte_a}'")));
+}
+
+/// Regressão: valores `<N/D>` do `read-xml` não devem ser injetados como `[Info d*: <N/D>]`
+/// e listas legadas com apóstrofos em `chave_de_acesso` devem sair sem apóstrofos.
+#[test]
+fn teste_nd_nao_e_injetado_e_lista_legada_remove_apostrofos() {
+    let (input_path, mut guard) = arquivo_temp("nd_e_lista_legada");
+    let out = input_path.with_extension("modificado.csv");
+    guard.0.push(out.clone());
+
+    let nfe = mock_chave("1111111111111111111155");
+    let cte = mock_chave("2222222222222222222257");
+    let ref1 = mock_chave("3333333333333333333355");
+    let ref2 = mock_chave("4444444444444444444455");
+
+    let rows = vec![
+        Colunas {
+            valor_item: "1000.00".into(),
+            numero_di: "<N/D>".into(),
+            observacoes: "<N/D>".into(),
+            chave_de_acesso: format!("'{ref1}', '{ref2}'").into(),
+            ..mock_colunas(nfe)
+        },
+        Colunas {
+            valor_item: "200.00".into(),
+            local_entrega: "<N/D>".into(),
+            observacoes_gerais: "<N/D>".into(),
+            chave_de_acesso: nfe.as_str().into(),
+            remetente_cnpj1: "00.000.000/0001-01".into(),
+            ..mock_colunas(cte)
+        },
+    ];
+    escrever_csv(&input_path, &rows);
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+    let mut info = Informacoes::default();
+    let (cte_info, nfe_info) = get_summaries(&input_path, &config, &mut info).unwrap();
+    let (out_path, alteracoes) =
+        enriquecer_arquivo(&config, &mut info, &cte_info, &nfe_info).unwrap();
+
+    assert_eq!(alteracoes, 2);
+    let texto = fs::read_to_string(&out_path).unwrap();
+    assert!(!texto.contains("[Info do CT-e: <N/D>]"));
+    assert!(!texto.contains("[Info da NF-e: <N/D>]"));
+    assert!(texto.contains("[Info do CT-e: 00.000.000/0001-01]"));
+
+    let (leg_path, mut leg_guard) = arquivo_temp("lista_legada");
+    leg_guard.0.push(leg_path.with_extension("modificado.csv"));
+    escrever_csv(
+        &leg_path,
+        &[Colunas {
+            valor_item: "100.00".into(),
+            chave_de_acesso: format!("'{ref1}', '{ref2}'").into(),
+            ..mock_colunas(ref1)
+        }],
     );
-    assert!(
-        texto.contains(&lista),
-        "lista de chaves deve permanecer inalterada"
-    );
+    let cfg_leg = Config {
+        doc_path: leg_path.clone(),
+        ..mock_config()
+    };
+    let mut info_leg = Informacoes::default();
+    let (out_leg, _) =
+        enriquecer_arquivo(&cfg_leg, &mut info_leg, &HashMap::new(), &HashMap::new()).unwrap();
+    let texto_leg = fs::read_to_string(&out_leg).unwrap();
+    assert!(texto_leg.contains(&format!("{ref1}, {ref2}")));
+    assert!(!texto_leg.contains(&format!("'{ref1}'")));
 }

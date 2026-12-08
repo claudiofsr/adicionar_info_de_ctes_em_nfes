@@ -62,7 +62,7 @@ pub fn get_summaries(
     let mut record = csv::StringRecord::new();
 
     while rdr.read_record(&mut record)? {
-        let mut row = deserialize_colunas(&record, path)?;
+        let row = deserialize_colunas(&record, path)?;
 
         if row.chave_cancelada() {
             continue;
@@ -89,13 +89,9 @@ pub fn get_summaries(
 
         if doc_summary.metadata.is_none() || valor > doc_summary.item_valor_maximo {
             doc_summary.item_valor_maximo = valor;
-
             if chave.is_nfe() {
-                Colunas::sanitizar_campo(&mut row.descricao_mercadoria);
                 doc_summary.metadata = Some(DocMetadata::Nfe(Box::new(row.extrair_nfe_metadata())));
             } else {
-                Colunas::sanitizar_campo(&mut row.descricao_natureza);
-                Colunas::sanitizar_campo(&mut row.observacoes_gerais);
                 doc_summary.metadata = Some(DocMetadata::Cte(Box::new(row.extrair_cte_metadata())));
             }
         }

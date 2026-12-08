@@ -51,7 +51,7 @@ impl Config {
     #[inline]
     pub fn append(&self, field: &mut Cow<'_, str>, value: &str, label: &str) {
         let value = value.trim();
-        if value.is_empty() {
+        if value.is_empty() || value == "<N/D>" {
             return;
         }
 
@@ -85,6 +85,9 @@ mod tests {
 
         let mut campo = Cow::Borrowed("Base");
         cfg.append(&mut campo, "   ", "NF-e");
+        assert_eq!(campo, "Base");
+
+        cfg.append(&mut campo, "<N/D>", "CT-e");
         assert_eq!(campo, "Base");
 
         cfg.append(&mut campo, "Valor", "NF-e");

@@ -1,13 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{Chave, Colunas, KeyMap, RE_CHAVE_WORD};
+use crate::{Chave, Colunas, KeyMap};
 
-/// Relações entre documentos fiscais extraídas do próprio CSV:
+/// Relações entre documentos fiscais extraídas exclusivamente da coluna `chave_de_acesso`
+/// ("Inf. NFe - Chave de acesso da NF-e") gerada pelo `read-xml`:
 ///
-/// - CT-e -> NF-es: chaves de NF-e citadas na coluna `chave_de_acesso`
-///   ("Inf. NFe - Chave de acesso da NF-e").
-/// - CT-e <-> CT-e complementar: outras chaves de CT-e citadas na coluna
-///   `observacoes_gerais` ("CTe - Observações Gerais de Conhecimento").
+/// - CT-e -> NF-es: chaves de modelo `55`;
+/// - CT-e <-> CT-es: chaves de modelo `57` correlacionadas.
 #[derive(Debug, Default)]
 pub struct Informacoes {
     pub nfe_ctes: KeyMap,
@@ -19,26 +18,27 @@ pub struct Informacoes {
 impl Informacoes {
     /// Coleta as relações de uma linha ativa (não cancelada) do CSV.
     ///
-    /// Somente linhas de CT-e originam relações: o conhecimento de transporte
-    /// referencia as NF-es transportadas e os CT-es complementares.
+    /// Somente linhas de CT-e originam relações, lendo exclusivamente a coluna
+    /// `chave_de_acesso` (modelos `55` e `57`), sem inferir texto livre de `observacoes_gerais`.
     pub fn coletar_relacoes(&mut self, row: &Colunas) {
         let cte = row.chave;
         if !cte.is_cte() {
             return;
         }
 
-        let nfes: HashSet<Chave> = chaves_referenciadas(&row.chave_de_acesso)
-            .filter(|c| c.is_nfe())
-            .collect();
-        if !nfes.is_empty() {
-            self.cte_nfes.entry(cte).or_default().extend(nfes);
-        }
-
-        for comp in
-            chaves_referenciadas(&row.observacoes_gerais).filter(|c| c.is_cte() && *c != cte)
-        {
-            self.cte_complementar.entry(cte).or_default().insert(comp);
-            self.cte_complementar.entry(comp).or_default().insert(cte);
+        for referenciada in chaves_referenciadas(&row.chave_de_acesso) {
+            if referenciada.is_nfe() {
+                self.cte_nfes.entry(cte).or_default().insert(referenciada);
+            } else if referenciada.is_cte() && referenciada != cte {
+                self.cte_complementar
+                    .entry(cte)
+                    .or_default()
+                    .insert(referenciada);
+                self.cte_complementar
+                    .entry(referenciada)
+                    .or_default()
+                    .insert(cte);
+            }
         }
     }
 
@@ -165,11 +165,39 @@ impl Informacoes {
     }
 }
 
-/// Chaves de acesso (44 dígitos) citadas em um texto.
-fn chaves_referenciadas(texto: &str) -> impl Iterator<Item = Chave> + '_ {
-    RE_CHAVE_WORD
-        .find_iter(texto)
-        .filter_map(|m| Chave::new(m.as_str()))
+#[inline]
+const fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Chaves de acesso (44 dígitos isolados) citadas em um texto, sem regex.
+fn chaves_referenciadas(texto: &str) -> Vec<Chave> {
+    let bytes = texto.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let prev_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+            let next_ok = i == bytes.len() || !is_word_byte(bytes[i]);
+            if i - start == 44
+                && prev_ok
+                && next_ok
+                && let Some(slice) = texto.get(start..i)
+                && let Some(chave) = Chave::new(slice)
+            {
+                out.push(chave);
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    out
 }
 
 #[cfg(test)]
@@ -197,14 +225,12 @@ mod tests {
     }
 
     #[test]
-    fn coletar_relacoes_complementares_bidirecional_ignora_proprio_e_nfes() {
+    fn coletar_relacoes_complementares_bidirecional_ignora_proprio() {
         let cte = mock_chave("1111111111111111111157");
         let comp = mock_chave("2222222222222222222257");
-        let nfe = mock_chave("3333333333333333333355");
 
         let row = Colunas {
-            observacoes_gerais: format!("Complemento do CTe {} ; {} ; NFe {}", cte, comp, nfe)
-                .into(),
+            chave_de_acesso: format!("{cte}, {comp}").into(),
             ..mock_colunas(cte)
         };
 
@@ -213,6 +239,24 @@ mod tests {
 
         assert_eq!(info.cte_complementar[&cte], HashSet::from([comp]));
         assert_eq!(info.cte_complementar[&comp], HashSet::from([cte]));
+        assert!(info.cte_nfes.is_empty());
+    }
+
+    #[test]
+    fn coletar_relacoes_nao_inventa_de_observacoes_gerais() {
+        let cte = mock_chave("1111111111111111111157");
+        let comp = mock_chave("2222222222222222222257");
+        let nfe = mock_chave("3333333333333333333355");
+
+        let row = Colunas {
+            observacoes_gerais: format!("CTe {comp} e NFe {nfe} em texto livre").into(),
+            ..mock_colunas(cte)
+        };
+
+        let mut info = Informacoes::default();
+        info.coletar_relacoes(&row);
+
+        assert!(info.cte_complementar.is_empty());
         assert!(info.cte_nfes.is_empty());
     }
 
@@ -256,5 +300,25 @@ mod tests {
 
         assert!(info.cte_nfes[&cte_c].contains(&nfe));
         assert_eq!(info.nfe_ctes[&nfe], HashSet::from([cte_a, cte_b, cte_c]));
+    }
+
+    #[test]
+    fn coletar_relacoes_le_cte_correlacionado_de_chave_de_acesso() {
+        let cte_a = mock_chave("1111111111111111111157");
+        let cte_b = mock_chave("2222222222222222222257");
+        let nfe = mock_chave("3333333333333333333355");
+
+        // Layout padrão emitido pelo read-xml sem --diversos: NF-es e CT-es em chave_de_acesso.
+        let row = Colunas {
+            chave_de_acesso: format!("{nfe}, {cte_b}").into(),
+            ..mock_colunas(cte_a)
+        };
+
+        let mut info = Informacoes::default();
+        info.coletar_relacoes(&row);
+
+        assert_eq!(info.cte_nfes[&cte_a], HashSet::from([nfe]));
+        assert_eq!(info.cte_complementar[&cte_a], HashSet::from([cte_b]));
+        assert_eq!(info.cte_complementar[&cte_b], HashSet::from([cte_a]));
     }
 }

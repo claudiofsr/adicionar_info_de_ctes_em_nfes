@@ -1,4 +1,4 @@
-use crate::{Chave, Config, RE_ESCAPES, RE_MULTISPACE};
+use crate::{Chave, Config};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -213,52 +213,14 @@ pub struct Colunas<'a> {
 }
 
 impl<'a> Colunas<'a> {
-    /// Obter f64 de valores númericos de formato do Brasil (Versão Zero-Allocation)
-    ///
-    /// Limpar os bytes em um buffer fixo.
+    /// Converte `valor_item` diretamente para `f64` finito (formato numérico nativo emitido pelo `read-xml`).
     #[inline]
     pub fn get_valor_do_item(&self) -> Option<f64> {
-        let bytes = self.valor_item.as_bytes();
-        if bytes.is_empty() {
-            return None;
-        }
-
-        let tem_virgula = bytes.contains(&b',');
-        let mut buf = [0u8; 64];
-        let mut pos = 0;
-
-        for &b in bytes {
-            if pos >= 64 {
-                eprintln!(
-                    "\n[ERRO]: Valor numérico excede o limite de 64 caracteres e será ignorado.\n\
-                     Chave: {}\n\
-                     Valor problemático: '{}'",
-                    self.chave, self.valor_item
-                );
-                return None;
-            }
-
-            match b {
-                b'.' if tem_virgula => continue,
-                b',' => {
-                    buf[pos] = b'.';
-                    pos += 1;
-                }
-                // ADICIONADO: b'e' | b'E' para suportar notação científica
-                b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E' => {
-                    buf[pos] = b;
-                    pos += 1;
-                }
-                _ => continue,
-            }
-        }
-
-        if pos == 0 {
-            return None;
-        }
-
-        let s = std::str::from_utf8(&buf[..pos]).ok()?;
-        s.parse::<f64>().ok()
+        self.valor_item
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
     }
 
     /// Helper para verificar cancelamento sem alocar Strings (case-insensitive rápido)
@@ -270,27 +232,6 @@ impl<'a> Colunas<'a> {
             self.cancelada.as_ref(),
             "Sim" | "SIM" | "sim" | "S" | "s" | "True" | "true" | "1"
         )
-    }
-
-    /// Performance Máxima (Zero Allocation):
-    ///
-    /// Se a regex não encontrar espaços múltiplos, o replace_all retorna Cow::Borrowed.
-    ///
-    /// Nesse caso, o if let falha, e nada acontece.
-    ///
-    /// Você não aloca memória e não sobrescreve o campo desnecessariamente.       
-    pub fn sanitizar_campo(field: &mut Cow<'a, str>) {
-        if !field.contains("  ") && !field.contains('\\') {
-            return;
-        }
-        let sem_escapes = RE_ESCAPES.replace_all(field, " ");
-        let limpo = RE_MULTISPACE
-            .replace_all(&sem_escapes, " ")
-            .trim()
-            .to_string();
-        if limpo != field.as_ref() {
-            *field = Cow::Owned(limpo);
-        }
     }
 
     /// Injeta metadados de um CT-e nesta NF-e (16 colunas)
@@ -470,7 +411,7 @@ pub struct NfeMetadata<'a> {
     pub cst_descricao_pis: Cow<'a, str>,
 }
 
-impl<'a> NfeMetadata<'a> {
+impl NfeMetadata<'_> {
     pub fn ncm_valido(&self) -> bool {
         self.ncm.bytes().any(|b| matches!(b, b'1'..=b'9'))
     }

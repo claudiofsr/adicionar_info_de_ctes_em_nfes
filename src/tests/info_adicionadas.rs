@@ -163,31 +163,31 @@ fn teste_get_summaries_filtra_canceladas_e_seleciona_maior_valor() {
         // Cancelada deve ser ignorada
         Colunas {
             cancelada: "Sim".into(),
-            valor_item: "9999,00".into(),
+            valor_item: "9999.00".into(),
             descricao_mercadoria: "IGNORAR CANCELADA".into(),
             ..mock_colunas(chave_nfe)
         },
         // Valor irrelevante (< DELTA) deve ser ignorado
         Colunas {
-            valor_item: "0,00001".into(),
+            valor_item: "0.00001".into(),
             descricao_mercadoria: "IGNORAR ZERO".into(),
             ..mock_colunas(chave_nfe)
         },
         // Item menor válido
         Colunas {
-            valor_item: "150,00".into(),
+            valor_item: "150.00".into(),
             descricao_mercadoria: "ITEM MENOR".into(),
             ..mock_colunas(chave_nfe)
         },
         // Item maior válido (deve vencer para metadata)
         Colunas {
-            valor_item: "350,50".into(),
+            valor_item: "350.50".into(),
             descricao_mercadoria: "ITEM   MAIOR".into(),
             ..mock_colunas(chave_nfe)
         },
         // CT-e válido
         Colunas {
-            valor_item: "80,00".into(),
+            valor_item: "80.00".into(),
             observacoes_gerais: "OBS   CTE".into(),
             ..mock_colunas(chave_cte)
         },
@@ -203,14 +203,14 @@ fn teste_get_summaries_filtra_canceladas_e_seleciona_maior_valor() {
     assert!((nfe_sum.item_valor_total - 500.50).abs() < 1e-6);
     assert!((nfe_sum.item_valor_maximo - 350.50).abs() < 1e-6);
     match nfe_sum.metadata.as_ref().unwrap() {
-        DocMetadata::Nfe(m) => assert_eq!(m.descricao_mercadoria, "ITEM MAIOR"),
+        DocMetadata::Nfe(m) => assert_eq!(m.descricao_mercadoria, "ITEM   MAIOR"),
         _ => panic!("Esperado DocMetadata::Nfe"),
     }
 
     let cte_sum = ctes.get(&chave_cte).unwrap();
     assert_eq!(cte_sum.num_de_itens, 1);
     match cte_sum.metadata.as_ref().unwrap() {
-        DocMetadata::Cte(m) => assert_eq!(m.observacoes_gerais, "OBS CTE"),
+        DocMetadata::Cte(m) => assert_eq!(m.observacoes_gerais, "OBS   CTE"),
         _ => panic!("Esperado DocMetadata::Cte"),
     }
 }
@@ -223,7 +223,7 @@ fn teste_relacoes_independem_do_valor_do_item() {
     let cte = mock_chave("2222222222222222222257");
 
     let rows = vec![Colunas {
-        valor_item: "0,00".into(),
+        valor_item: "0.00".into(),
         chave_de_acesso: nfe.as_str().into(),
         ..mock_colunas(cte)
     }];
@@ -246,7 +246,7 @@ fn teste_relacoes_ignoram_documentos_cancelados() {
 
     let rows = vec![Colunas {
         cancelada: "Sim".into(),
-        valor_item: "100,00".into(),
+        valor_item: "100.00".into(),
         chave_de_acesso: nfe.as_str().into(),
         ..mock_colunas(cte)
     }];

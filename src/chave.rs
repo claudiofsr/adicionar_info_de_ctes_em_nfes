@@ -107,14 +107,7 @@ impl Serialize for Chave {
     where
         S: serde::Serializer,
     {
-        // 44 dígitos + 2 aspas simples = 46 bytes
-        let mut buf = [0u8; 46];
-        buf[0] = b'\''; // Aspa inicial
-        buf[1..45].copy_from_slice(&self.0); // Copia os 44 bytes da chave
-        buf[45] = b'\''; // Aspa final
-
-        let s = std::str::from_utf8(&buf).expect("Buffer da chave contém apenas ASCII");
-        serializer.serialize_str(s)
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -161,5 +154,14 @@ mod tests {
         assert!(Chave::new(&"1".repeat(43)).is_none());
         assert!(Chave::new(&"1".repeat(45)).is_none());
         assert!(Chave::new(&"a".repeat(44)).is_none());
+    }
+
+    #[test]
+    fn chave_serializa_sem_aspas_e_sem_apostrofos() {
+        let chave = Chave::new(" '11111111111111111111550000000000000000000001' ").unwrap();
+        let mut wtr = csv::WriterBuilder::new().from_writer(Vec::new());
+        wtr.serialize([chave]).unwrap();
+        let out = String::from_utf8(wtr.into_inner().unwrap()).unwrap();
+        assert_eq!(out.trim(), "11111111111111111111550000000000000000000001");
     }
 }

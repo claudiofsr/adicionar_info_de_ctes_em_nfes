@@ -261,26 +261,27 @@ pub fn enriquecer_arquivo(
         info.numero_total_de_linhas += 1;
 
         let mut row = deserialize_colunas(&record, input_path)?;
-        Colunas::sanitizar_campo(&mut row.observacoes);
 
         let mut mudou = false;
 
-        // Notas canceladas são apenas escritas de volta sem alteração
+        // Notas canceladas são apenas escritas de volta sem alteração de correlação
         if !row.chave_cancelada() {
             let chave = row.chave;
 
             if chave.is_nfe() {
-                // Se a função adicionar_info mexeu em algum Cow via to_mut(),
-                // ele agora é Cow::Owned.
                 mudou = adicionar_info_de_ctes_em_nfe(&mut row, config, info, cte_info);
             } else if chave.is_cte() {
                 mudou = adicionar_info_de_nfes_em_cte(&mut row, config, info, nfe_info);
             }
         }
 
-        // Chave isolada nesta coluna: mesmo formato citado da coluna chave.
+        // Mandamento 06: chaves isoladas ou em lista sem aspas e sem apóstrofos.
         if let Some(k) = Chave::new(&row.chave_de_acesso) {
-            row.chave_de_acesso = format!("'{k}'").into();
+            if row.chave_de_acesso.as_ref() != k.as_str() {
+                row.chave_de_acesso = k.as_str().to_string().into();
+            }
+        } else if !mudou && let Some(limpo) = remover_apostrofos_de_chaves(&row.chave_de_acesso) {
+            row.chave_de_acesso = limpo.into();
         }
 
         // Serializa sempre: chave uniformemente entre aspas simples e quoting
@@ -300,6 +301,37 @@ pub fn enriquecer_arquivo(
     );
 
     Ok((output_path, alteracoes_realizadas))
+}
+
+/// Remove apóstrofos simples que envolvam exatamente 44 dígitos ASCII (`'0123...44...'`),
+/// retornando `None` quando não houver alteração necessária (zero alocação).
+fn remover_apostrofos_de_chaves(s: &str) -> Option<String> {
+    if !s.contains('\'') {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut alterado = false;
+
+    while i < bytes.len() {
+        if bytes[i] == b'\''
+            && i + 45 < bytes.len()
+            && bytes[i + 45] == b'\''
+            && bytes[i + 1..i + 45].iter().all(u8::is_ascii_digit)
+        {
+            out.push_str(&s[i + 1..i + 45]);
+            i += 46;
+            alterado = true;
+        } else if let Some(ch) = s[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    alterado.then_some(out)
 }
 
 #[cfg(test)]
