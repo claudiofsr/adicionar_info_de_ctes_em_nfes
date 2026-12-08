@@ -23,13 +23,6 @@ pub enum SpedError {
     },
 
     #[error(
-        "Arquivo EFD não definido ou inválido!\n\
-        Exemplo:\n\
-        adicionar_info_de_ctes_em_nfes -d 'Info da Receita sobre o Contribuinte.csv'"
-    )]
-    EfdFileNotFound,
-
-    #[error(
         "Cabeçalho CSV inválido ou fora de ordem!\n\
         Arquivo: <{arquivo}>\n\
         Detalhe: {detalhe}"

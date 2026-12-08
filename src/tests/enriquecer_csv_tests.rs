@@ -1,78 +1,22 @@
 use super::*;
-use crate::{DocMetadata, get_summaries};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-struct CsvTestGuard {
-    input: PathBuf,
-    output: PathBuf,
-}
-
-impl Drop for CsvTestGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.input);
-        let _ = fs::remove_file(&self.output);
-    }
-}
-
-fn new_temp_csv_path(nome: &str) -> (PathBuf, CsvTestGuard) {
-    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let input = std::env::temp_dir().join(format!(
-        "enriquecer_test_{nome}_{}_{id}.csv",
-        std::process::id()
-    ));
-    let output = input.with_extension("modificado.csv");
-    let guard = CsvTestGuard {
-        input: input.clone(),
-        output,
-    };
-    (input, guard)
-}
-
-fn mock_chave(prefixo: &str) -> Chave {
-    let s = format!("{prefixo:0<44}");
-    Chave::new(&s).expect("Chave fictícia inválida")
-}
-
-fn mock_colunas(chave: Chave) -> Colunas<'static> {
-    Colunas {
-        chave,
-        cancelada: "Não".into(),
-        ncm: "00000000".into(),
-        ..Default::default()
-    }
-}
-
-fn escrever_csv_ficticio(path: &Path, rows: &[Colunas<'_>]) {
-    let mut wtr = csv::WriterBuilder::new()
-        .delimiter(b';')
-        .has_headers(true)
-        .quote_style(csv::QuoteStyle::Necessary)
-        .double_quote(true)
-        .from_path(path)
-        .expect("Falha ao criar CSV de teste");
-
-    for row in rows {
-        wtr.serialize(row)
-            .expect("Falha ao serializar linha de teste");
-    }
-    wtr.flush().unwrap();
-}
+use crate::{
+    DocMetadata,
+    comum::{arquivo_temp, escrever_csv, mock_chave, mock_colunas, mock_config},
+    get_summaries,
+};
 
 #[test]
 fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
-    // Reproduz exatamente o bug original:
-    // A primeira linha de dados é cancelada (passa por write_record),
-    // e as linhas seguintes são modificadas (passam por serialize).
-    // O cabeçalho DEVE permanecer exclusivamente na linha 1.
-    let (input_path, _guard) = new_temp_csv_path("header_first");
+    // A primeira linha de dados é cancelada (write_record) e as seguintes são
+    // modificadas (serialize). O cabeçalho deve permanecer apenas na linha 1.
+    let (input_path, mut guard) = arquivo_temp("header_first");
+    guard.0.push(input_path.with_extension("modificado.csv"));
 
     let chave_nfe = mock_chave("1111111111111111111155");
     let chave_cte = mock_chave("2222222222222222222257");
 
     let rows = vec![
-        // Linha 1 de dados: Cancelada -> write_record()
+        // Linha 1 de dados: cancelada -> write_record()
         Colunas {
             contribuinte_cnpj: "00.000.000/0001-01".into(),
             contribuinte_nome: "EMPRESA FICTICIA CANCELADA LTDA".into(),
@@ -88,15 +32,16 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
             valor_item: "1000,00".into(),
             ..mock_colunas(chave_nfe)
         },
-        // Linha 3 de dados: CT-e ativo -> serialize()
+        // Linha 3 de dados: CT-e ativo, referencia a NF-e no próprio CSV -> serialize()
         Colunas {
             contribuinte_cnpj: "00.000.000/0003-03".into(),
             contribuinte_nome: "TRANSPORTADORA FICTICIA SA".into(),
             remetente_cnpj1: "00.000.000/0004-04".into(),
             valor_item: "250,00".into(),
+            chave_de_acesso: chave_nfe.as_str().into(),
             ..mock_colunas(chave_cte)
         },
-        // Linha 4 de dados: Cancelada -> write_record()
+        // Linha 4 de dados: cancelada -> write_record()
         Colunas {
             contribuinte_cnpj: "00.000.000/0005-05".into(),
             cancelada: "Sim".into(),
@@ -104,43 +49,28 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
             ..mock_colunas(chave_nfe)
         },
     ];
-
-    escrever_csv_ficticio(&input_path, &rows);
+    escrever_csv(&input_path, &rows);
 
     let config = Config {
         doc_path: input_path.clone(),
-        max_char: 3000,
-        max_info: 10,
-        ..Default::default()
+        ..mock_config()
     };
 
-    let mut info = Informacoes {
-        nfe_ctes: HashMap::from([(chave_nfe, HashSet::from([chave_cte]))]),
-        cte_nfes: HashMap::from([(chave_cte, HashSet::from([chave_nfe]))]),
-        ..Default::default()
-    };
-
-    let (cte_info, nfe_info) = get_summaries(&config.doc_path, &config).unwrap();
-    let (output_path, alteracoes) =
-        enriquecer_arquivo(&config, &mut info, &cte_info, &nfe_info).unwrap();
+    let mut info = Informacoes::default();
+    let (cte_info, nfe_info) = get_summaries(&input_path, &config, &mut info).unwrap();
+    let (out, alteracoes) = enriquecer_arquivo(&config, &mut info, &cte_info, &nfe_info).unwrap();
 
     assert_eq!(alteracoes, 2);
     assert_eq!(info.numero_total_de_linhas, 5);
 
     let input_text = fs::read_to_string(&input_path).unwrap();
-    let output_text = fs::read_to_string(&output_path).unwrap();
+    let output_text = fs::read_to_string(&out).unwrap();
     let input_lines: Vec<&str> = input_text.lines().collect();
     let output_lines: Vec<&str> = output_text.lines().collect();
 
     assert_eq!(output_lines.len(), 5);
-    assert!(
-        output_lines[0].starts_with("CNPJ do Contribuinte : NF Item (Todos);"),
-        "Cabeçalho ausente na primeira linha: {}",
-        output_lines[0]
-    );
+    assert!(output_lines[0].starts_with("CNPJ do Contribuinte : NF Item (Todos);"));
     assert_eq!(output_lines[0], input_lines[0]);
-
-    // Garante que o cabeçalho não aparece repetido nas linhas seguintes
     assert_eq!(
         output_lines
             .iter()
@@ -148,32 +78,27 @@ fn teste_regressao_cabecalho_sempre_na_primeira_linha() {
             .count(),
         1
     );
-
-    // Linha 1 (cancelada) permanece intocada na posição correta
     assert_eq!(output_lines[1], input_lines[1]);
-    // Linha 2 (NF-e) e Linha 3 (CT-e) foram enriquecidas
     assert!(output_lines[2].contains("1 CTe:"));
     assert!(output_lines[2].contains("[Info do CT-e: 00.000.000/0004-04]"));
     assert!(output_lines[3].contains("1 NFe:"));
-    // Linha 4 (cancelada) permanece intocada
     assert_eq!(output_lines[4], input_lines[4]);
 }
 
 #[test]
 fn teste_enriquecer_primeira_linha_modificada_nao_duplica_cabecalho() {
-    let (input_path, _guard) = new_temp_csv_path("no_duplicate_header");
+    let (input_path, mut guard) = arquivo_temp("no_duplicate_header");
+    guard.0.push(input_path.with_extension("modificado.csv"));
 
     let chave_nfe = mock_chave("1111111111111111111155");
     let chave_cte = mock_chave("2222222222222222222257");
 
     let rows = vec![
-        // Primeira linha modificada -> serialize()
         Colunas {
             contribuinte_cnpj: "00.000.000/0001-00".into(),
             valor_item: "500,00".into(),
             ..mock_colunas(chave_nfe)
         },
-        // Segunda linha não modificada (cancelada) -> write_record()
         Colunas {
             contribuinte_cnpj: "00.000.000/0002-00".into(),
             cancelada: "Sim".into(),
@@ -181,14 +106,11 @@ fn teste_enriquecer_primeira_linha_modificada_nao_duplica_cabecalho() {
             ..mock_colunas(chave_cte)
         },
     ];
-
-    escrever_csv_ficticio(&input_path, &rows);
+    escrever_csv(&input_path, &rows);
 
     let config = Config {
         doc_path: input_path.clone(),
-        max_char: 3000,
-        max_info: 10,
-        ..Default::default()
+        ..mock_config()
     };
 
     let mut info = Informacoes {
@@ -212,11 +134,11 @@ fn teste_enriquecer_primeira_linha_modificada_nao_duplica_cabecalho() {
         },
     )]);
 
-    let (output_path, alteracoes) =
+    let (out, alteracoes) =
         enriquecer_arquivo(&config, &mut info, &cte_info, &HashMap::new()).unwrap();
 
     assert_eq!(alteracoes, 1);
-    let output_text = fs::read_to_string(&output_path).unwrap();
+    let output_text = fs::read_to_string(&out).unwrap();
     let output_lines: Vec<&str> = output_text.lines().collect();
 
     assert_eq!(output_lines.len(), 3);
@@ -227,7 +149,8 @@ fn teste_enriquecer_primeira_linha_modificada_nao_duplica_cabecalho() {
 
 #[test]
 fn teste_enriquecer_sem_alteracoes_preserva_cabecalho() {
-    let (input_path, _guard) = new_temp_csv_path("no_changes");
+    let (input_path, mut guard) = arquivo_temp("no_changes");
+    guard.0.push(input_path.with_extension("modificado.csv"));
 
     let chave_nfe = mock_chave("1111111111111111111155");
     let rows = vec![Colunas {
@@ -236,26 +159,74 @@ fn teste_enriquecer_sem_alteracoes_preserva_cabecalho() {
         valor_item: "100,00".into(),
         ..mock_colunas(chave_nfe)
     }];
-
-    escrever_csv_ficticio(&input_path, &rows);
+    escrever_csv(&input_path, &rows);
 
     let config = Config {
         doc_path: input_path,
-        max_char: 3000,
-        max_info: 10,
-        ..Default::default()
+        ..mock_config()
     };
 
     let mut info = Informacoes::default();
-    let (output_path, alteracoes) =
+    let (out, alteracoes) =
         enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
 
     assert_eq!(alteracoes, 0);
-    let output_text = fs::read_to_string(&output_path).unwrap();
+    let output_text = fs::read_to_string(&out).unwrap();
     let output_lines: Vec<&str> = output_text.lines().collect();
 
     assert_eq!(output_lines.len(), 2);
     assert!(output_lines[0].starts_with("CNPJ do Contribuinte : NF Item (Todos);"));
+}
+
+/// Regressão principal: todo o pipeline funciona apenas com o CSV,
+/// sem cte_nfes.txt nem transporte_subcontratado-...txt.
+#[test]
+fn teste_relacoes_derivadas_do_csv_sem_arquivos_externos() {
+    let (input_path, mut guard) = arquivo_temp("sem_txt");
+    guard.0.push(input_path.with_extension("modificado.csv"));
+
+    let nfe = mock_chave("1111111111111111111155");
+    let cte_pai = mock_chave("2222222222222222222257");
+    let cte_comp = mock_chave("3333333333333333333357");
+
+    let rows = vec![
+        Colunas {
+            valor_item: "1000,00".into(),
+            ..mock_colunas(nfe)
+        },
+        Colunas {
+            valor_item: "250,00".into(),
+            chave_de_acesso: format!("'{}'", nfe).into(),
+            remetente_cnpj1: "00.000.000/0001-01".into(),
+            ..mock_colunas(cte_pai)
+        },
+        Colunas {
+            valor_item: "80,00".into(),
+            observacoes_gerais: format!("CTe complementar do conhecimento {}", cte_pai).into(),
+            ..mock_colunas(cte_comp)
+        },
+    ];
+    escrever_csv(&input_path, &rows);
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+
+    let mut info = Informacoes::default();
+    let (cte_info, nfe_info) = get_summaries(&input_path, &config, &mut info).unwrap();
+
+    // Relações derivadas apenas do CSV, com transitividade e índice invertido.
+    assert_eq!(info.cte_nfes[&cte_pai], HashSet::from([nfe]));
+    assert_eq!(info.cte_nfes[&cte_comp], HashSet::from([nfe]));
+    assert_eq!(info.nfe_ctes[&nfe], HashSet::from([cte_pai, cte_comp]));
+
+    let (out, alteracoes) = enriquecer_arquivo(&config, &mut info, &cte_info, &nfe_info).unwrap();
+    assert_eq!(alteracoes, 3);
+
+    let texto = fs::read_to_string(&out).unwrap();
+    assert!(texto.contains("2 CTes:"));
+    assert!(texto.contains("[Info do CT-e: 00.000.000/0001-01]"));
 }
 
 fn extrair_headers_padrao() -> Vec<String> {
@@ -284,7 +255,7 @@ fn escrever_header_personalizado(path: &Path, cols: &[String]) {
 
 #[test]
 fn teste_validar_colunas_csv_rejeita_ordem_diferente() {
-    let (input_path, _guard) = new_temp_csv_path("ordem_errada");
+    let (input_path, _guard) = arquivo_temp("ordem_errada");
     let mut cols = extrair_headers_padrao();
     cols.swap(0, 1);
     escrever_header_personalizado(&input_path, &cols);
@@ -300,7 +271,7 @@ fn teste_validar_colunas_csv_rejeita_ordem_diferente() {
 
 #[test]
 fn teste_validar_colunas_csv_rejeita_coluna_ausente() {
-    let (input_path, _guard) = new_temp_csv_path("coluna_ausente");
+    let (input_path, _guard) = arquivo_temp("coluna_ausente");
     let mut cols = extrair_headers_padrao();
     cols.pop();
     escrever_header_personalizado(&input_path, &cols);
@@ -316,7 +287,7 @@ fn teste_validar_colunas_csv_rejeita_coluna_ausente() {
 
 #[test]
 fn teste_validar_colunas_csv_rejeita_coluna_duplicada() {
-    let (input_path, _guard) = new_temp_csv_path("coluna_duplicada");
+    let (input_path, _guard) = arquivo_temp("coluna_duplicada");
     let mut cols = extrair_headers_padrao();
     cols[1] = cols[0].clone();
     escrever_header_personalizado(&input_path, &cols);
@@ -332,7 +303,7 @@ fn teste_validar_colunas_csv_rejeita_coluna_duplicada() {
 
 #[test]
 fn teste_validar_colunas_csv_rejeita_coluna_em_branco() {
-    let (input_path, _guard) = new_temp_csv_path("coluna_branco");
+    let (input_path, _guard) = arquivo_temp("coluna_branco");
     let mut cols = extrair_headers_padrao();
     cols[0] = String::new();
     escrever_header_personalizado(&input_path, &cols);
@@ -348,11 +319,124 @@ fn teste_validar_colunas_csv_rejeita_coluna_em_branco() {
 
 #[test]
 fn teste_validar_colunas_csv_rejeita_arquivo_vazio() {
-    let (input_path, _guard) = new_temp_csv_path("arquivo_vazio");
+    let (input_path, _guard) = arquivo_temp("arquivo_vazio");
     fs::write(&input_path, "").unwrap();
 
     assert!(matches!(
         build_csv_reader(&input_path),
         Err(SpedError::InvalidHeader { .. })
     ));
+}
+
+/// Regressão (fix03): a chave deve sair entre aspas simples mesmo em linhas
+/// não modificadas (input com chave sem aspas, simulando export bruto).
+#[test]
+fn teste_chave_uniforme_mesmo_em_linha_nao_modificada() {
+    let (input_path, mut guard) = arquivo_temp("chave_uniforme");
+    let out = input_path.with_extension("modificado.csv");
+    guard.0.push(out.clone());
+
+    let chave = mock_chave("1111111111111111111155");
+    let col = Colunas {
+        cancelada: "Sim".into(),
+        valor_item: "100,00".into(),
+        ..mock_colunas(chave)
+    };
+    escrever_csv(&input_path, &[col]);
+
+    // Remove as aspas simples da chave no input (export bruto).
+    let raw = fs::read_to_string(&input_path).unwrap();
+    fs::write(
+        &input_path,
+        raw.replace(&format!("'{}'", chave), chave.as_str()),
+    )
+    .unwrap();
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+    let mut info = Informacoes::default();
+    let (out_path, _alt) =
+        enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
+
+    let texto = fs::read_to_string(&out_path).unwrap();
+    assert!(
+        texto.contains(&format!("'{}'", chave)),
+        "chave deve sair uniformemente entre aspas simples"
+    );
+}
+
+/// Regressão (fix04): escapes literais (\n) devem virar espaço, sem sobra final.
+#[test]
+fn teste_observacoes_normaliza_escapes_literais() {
+    let (input_path, mut guard) = arquivo_temp("escapes");
+    let out = input_path.with_extension("modificado.csv");
+    guard.0.push(out.clone());
+
+    let chave = mock_chave("1111111111111111111155");
+    let col = Colunas {
+        observacoes: r"Texto inicial\nSegunda linha\nFim\n".into(),
+        valor_item: "100,00".into(),
+        ..mock_colunas(chave)
+    };
+    escrever_csv(&input_path, &[col]);
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+    let mut info = Informacoes::default();
+    let (out_path, _alt) =
+        enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
+
+    let texto = fs::read_to_string(&out_path).unwrap();
+    assert!(texto.contains("Texto inicial Segunda linha Fim"));
+    assert!(!texto.contains(r"\n"));
+}
+
+/// Regressão (fix05): chave isolada em chave_de_acesso sai citada;
+/// lista de várias chaves permanece inalterada.
+#[test]
+fn teste_chave_isolada_citada_e_lista_preservada() {
+    let (input_path, mut guard) = arquivo_temp("chave_isolada");
+    let out = input_path.with_extension("modificado.csv");
+    guard.0.push(out.clone());
+
+    let k1 = mock_chave("1111111111111111111155");
+    let k2 = mock_chave("2222222222222222222255");
+    let isolada = mock_chave("3333333333333333333355");
+    let lista = format!("{}, {}", k1, k2);
+
+    let rows = vec![
+        Colunas {
+            chave_de_acesso: isolada.as_str().into(),
+            valor_item: "100,00".into(),
+            ..mock_colunas(k1)
+        },
+        Colunas {
+            chave_de_acesso: lista.clone().into(),
+            valor_item: "100,00".into(),
+            ..mock_colunas(k2)
+        },
+    ];
+    escrever_csv(&input_path, &rows);
+
+    let config = Config {
+        doc_path: input_path.clone(),
+        ..mock_config()
+    };
+    let mut info = Informacoes::default();
+    let (out_path, _alt) =
+        enriquecer_arquivo(&config, &mut info, &HashMap::new(), &HashMap::new()).unwrap();
+
+    let texto = fs::read_to_string(&out_path).unwrap();
+    assert!(
+        texto.contains(&format!("'{}'", isolada)),
+        "chave isolada deve sair entre aspas simples"
+    );
+    assert!(
+        texto.contains(&lista),
+        "lista de chaves deve permanecer inalterada"
+    );
 }

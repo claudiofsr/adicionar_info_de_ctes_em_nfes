@@ -1,4 +1,4 @@
-use crate::{Chave, Config, RE_MULTISPACE};
+use crate::{Chave, Config, RE_ESCAPES, RE_MULTISPACE};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -261,14 +261,6 @@ impl<'a> Colunas<'a> {
         s.parse::<f64>().ok()
     }
 
-    pub fn get_valor_do_item_old(&self) -> Option<f64> {
-        self.valor_item
-            .replace('.', "")
-            .replace(',', ".")
-            .parse::<f64>()
-            .ok()
-    }
-
     /// Helper para verificar cancelamento sem alocar Strings (case-insensitive rápido)
     #[inline]
     pub fn chave_cancelada(&self) -> bool {
@@ -288,15 +280,16 @@ impl<'a> Colunas<'a> {
     ///
     /// Você não aloca memória e não sobrescreve o campo desnecessariamente.       
     pub fn sanitizar_campo(field: &mut Cow<'a, str>) {
-        if field.contains("  ") {
-            // 1. Fazemos o replace_all. O resultado é um Cow temporário.
-            let replaced = RE_MULTISPACE.replace_all(field, " ");
-
-            // 2. Verificamos se houve mudança (se é Owned).
-            // Se for Owned, movemos a nova String para dentro do campo da struct.
-            if let Cow::Owned(nova_string) = replaced {
-                *field = Cow::Owned(nova_string);
-            }
+        if !field.contains("  ") && !field.contains('\\') {
+            return;
+        }
+        let sem_escapes = RE_ESCAPES.replace_all(field, " ");
+        let limpo = RE_MULTISPACE
+            .replace_all(&sem_escapes, " ")
+            .trim()
+            .to_string();
+        if limpo != field.as_ref() {
+            *field = Cow::Owned(limpo);
         }
     }
 

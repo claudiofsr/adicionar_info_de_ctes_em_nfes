@@ -31,28 +31,15 @@ pub fn clear_screen(clear_screen: bool) -> SpedResult<()> {
     Ok(())
 }
 
-/// Exibe a descrição, autoria e versão do programa.
-/// Equivalente a Imprimir_Versao_do_Programa em Perl.
+/// Exibe descrição, autoria e versão (fonte única: Cargo.toml).
 pub fn imprimir_versao_do_programa() {
-    let descr = [
-        "Este programa adiciona informações de CTes em NFes (e vice-versa).",
-        "Chaves dispostas em ordem decrescente dos valores na coluna <Chave de acesso>.",
-        "As opções seguintes podem ser alteradas/adicionadas na linha de comando:\n",
-        " --max_char: máximo de caracter por coluna (default: 3000)",
-        " --max_info: máximo de informações de docs fiscais adicionado (default: 10)",
-    ];
-
-    let author = "Claudio Fernandes de Souza Rodrigues (claudiofsr@yahoo.com)";
-    let date = "8 de Janeiro de 2026 (inicio: 15 de Agosto de 2021)";
-    let version = "0.51";
-
-    // Loop de impressão da descrição (semelhante ao foreach do Perl)
-    for line in &descr {
-        println!(" {}", line);
-    }
-
-    // Impressão do rodapé utilizando interpolação de strings
-    println!("\n {}\n {}\n versão: {}\n", author, date, version);
+    println!(" {}", env!("CARGO_PKG_DESCRIPTION"));
+    println!(" Chaves dispostas em ordem decrescente dos valores na coluna <Chave de acesso>.");
+    println!(
+        "\n {}\n versão: {}\n",
+        env!("CARGO_PKG_AUTHORS"),
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 pub fn fmt_milhares(n: usize) -> String {
@@ -274,6 +261,7 @@ pub fn enriquecer_arquivo(
         info.numero_total_de_linhas += 1;
 
         let mut row = deserialize_colunas(&record, input_path)?;
+        Colunas::sanitizar_campo(&mut row.observacoes);
 
         let mut mudou = false;
 
@@ -290,15 +278,16 @@ pub fn enriquecer_arquivo(
             }
         }
 
+        // Chave isolada nesta coluna: mesmo formato citado da coluna chave.
+        if let Some(k) = Chave::new(&row.chave_de_acesso) {
+            row.chave_de_acesso = format!("'{k}'").into();
+        }
+
+        // Serializa sempre: chave uniformemente entre aspas simples e quoting
+        // consistente em todas as linhas (evita aspas mistas no arquivo).
+        wtr.serialize(row)?;
         if mudou {
-            // Serializa a struct modificada
-            wtr.serialize(row)?;
             alteracoes_realizadas += 1;
-        } else {
-            // Performance Máxima: Escreve o buffer original sem re-serializar
-            // Se não mudou nada, escrevemos o buffer original diretamente.
-            // Isso evita converter String -> Struct -> String.
-            wtr.write_record(&record)?;
         }
     }
 

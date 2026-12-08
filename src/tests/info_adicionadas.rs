@@ -1,61 +1,28 @@
 use super::*;
-use std::collections::{HashMap, HashSet};
-
-// Helper para criar uma Chave válida rapidamente
-fn mock_chave(prefixo: &str) -> Chave {
-    let s = format!("{:0<44}", prefixo);
-    Chave::new(&s).expect("Falha ao criar chave de teste")
-}
-
-// Config padrão simplificada com Default
-fn mock_config_padrao() -> Config {
-    Config {
-        max_char: 1000,
-        max_info: 10,
-        ..Default::default()
-    }
-}
-
-// Helper para criar uma struct Colunas plana básica
-fn mock_colunas(chave: Chave) -> Colunas<'static> {
-    Colunas {
-        chave,
-        cancelada: "Não".into(),
-        ncm: "00000000".into(),
-        ..Default::default()
-    }
-}
+use crate::comum::{arquivo_temp, escrever_csv, mock_chave, mock_colunas, mock_config};
 
 #[test]
 fn teste_enriquecimento_nfe_com_cte() {
     let config = Config {
         max_info: 2,
-        ..mock_config_padrao()
+        ..mock_config()
     };
 
     let chave_nfe = mock_chave("1111111111111111111155");
     let chave_cte = mock_chave("2222222222222222222257");
 
-    // 1. Configura as relações (Índice de transitividade)
-    let mut nfe_ctes = HashMap::new();
-    let mut ctes = HashSet::new();
-    ctes.insert(chave_cte);
-    nfe_ctes.insert(chave_nfe, ctes);
-
     let info = Informacoes {
-        nfe_ctes,
+        nfe_ctes: HashMap::from([(chave_nfe, HashSet::from([chave_cte]))]),
         ..Default::default()
     };
 
-    // 2. Prepara os metadados do CT-e (O documento que fornece info)
     let colunas_cte = Colunas {
         remetente_cnpj1: "12.345.678/0001-99".into(),
         inicio_municipio: "SÃO PAULO".into(),
         ..mock_colunas(chave_cte)
     };
 
-    let mut cte_resumo_map = HashMap::new();
-    cte_resumo_map.insert(
+    let cte_resumo_map = HashMap::from([(
         chave_cte,
         DocSummary {
             num_de_itens: 1,
@@ -65,13 +32,16 @@ fn teste_enriquecimento_nfe_com_cte() {
                 colunas_cte.extrair_cte_metadata(),
             ))),
         },
-    );
+    )]);
 
-    // 3. Executa o enriquecimento na NF-e
     let mut row_nfe = mock_colunas(chave_nfe);
-    adicionar_info_de_ctes_em_nfe(&mut row_nfe, &config, &info, &cte_resumo_map);
+    assert!(adicionar_info_de_ctes_em_nfe(
+        &mut row_nfe,
+        &config,
+        &info,
+        &cte_resumo_map
+    ));
 
-    // 4. Asserções
     assert!(row_nfe.chave_de_acesso.contains("1 CTe"));
     assert!(row_nfe.chave_de_acesso.contains("500.00"));
     assert!(row_nfe.remetente_cnpj1.contains("12.345.678/0001-99"));
@@ -80,31 +50,23 @@ fn teste_enriquecimento_nfe_com_cte() {
 
 #[test]
 fn teste_sobreposicao_ncm_no_cte() {
-    let config = mock_config_padrao();
+    let config = mock_config();
 
     let chave_cte = mock_chave("2222222222222222222257");
     let chave_nfe = mock_chave("1111111111111111111155");
 
-    // 1. Configura as relações
-    let mut cte_nfes = HashMap::new();
-    let mut nfes = HashSet::new();
-    nfes.insert(chave_nfe);
-    cte_nfes.insert(chave_cte, nfes);
-
     let info = Informacoes {
-        cte_nfes,
+        cte_nfes: HashMap::from([(chave_cte, HashSet::from([chave_nfe]))]),
         ..Default::default()
     };
 
-    // 2. Prepara os metadados da NF-e (O documento que fornece o NCM)
     let colunas_nfe = Colunas {
         ncm: "84713012".into(),
         contribuinte_nome: "FORNECEDOR LTDA".into(),
         ..mock_colunas(chave_nfe)
     };
 
-    let mut nfe_resumo_map = HashMap::new();
-    nfe_resumo_map.insert(
+    let nfe_resumo_map = HashMap::from([(
         chave_nfe,
         DocSummary {
             num_de_itens: 1,
@@ -114,15 +76,18 @@ fn teste_sobreposicao_ncm_no_cte() {
                 colunas_nfe.extrair_nfe_metadata(),
             ))),
         },
-    );
+    )]);
 
-    // 3. Executa o enriquecimento no CT-e
     let mut row_cte = mock_colunas(chave_cte);
     row_cte.ncm = "00000000".into(); // NCM inicial "inválido"
 
-    adicionar_info_de_nfes_em_cte(&mut row_cte, &config, &info, &nfe_resumo_map);
+    assert!(adicionar_info_de_nfes_em_cte(
+        &mut row_cte,
+        &config,
+        &info,
+        &nfe_resumo_map
+    ));
 
-    // 4. Verificação: O NCM do CT-e foi sobrescrito pelo NCM válido da NF-e
     assert_eq!(row_cte.ncm, "84713012");
     assert!(row_cte.contribuinte_nome.contains("FORNECEDOR LTDA"));
 }
@@ -131,7 +96,7 @@ fn teste_sobreposicao_ncm_no_cte() {
 fn teste_ordenacao_multiplos_ctes_na_nfe() {
     let config = Config {
         max_info: 2,
-        ..mock_config_padrao()
+        ..mock_config()
     };
 
     let chave_nfe = mock_chave("1111111111111111111155");
@@ -139,10 +104,8 @@ fn teste_ordenacao_multiplos_ctes_na_nfe() {
     let cte_maior = mock_chave("2000000000000000000057");
     let cte_medio = mock_chave("3000000000000000000057");
 
-    let mut nfe_ctes = HashMap::new();
-    nfe_ctes.insert(chave_nfe, HashSet::from([cte_menor, cte_maior, cte_medio]));
     let info = Informacoes {
-        nfe_ctes,
+        nfe_ctes: HashMap::from([(chave_nfe, HashSet::from([cte_menor, cte_maior, cte_medio]))]),
         ..Default::default()
     };
 
@@ -185,22 +148,13 @@ fn teste_ordenacao_multiplos_ctes_na_nfe() {
     assert!(row_nfe.chave_de_acesso.contains("900.00"));
     assert!(row_nfe.inicio_municipio.contains("CAMPINAS"));
     assert!(row_nfe.inicio_municipio.contains("SOROCABA"));
-    // Limitado a max_info = 2: cte_menor não deve ser injetado
+    // Limitado a max_info = 2: cte_menor não deve ser injetado.
     assert!(!row_nfe.inicio_municipio.contains("CURITIBA"));
 }
 
 #[test]
 fn teste_get_summaries_filtra_canceladas_e_seleciona_maior_valor() {
-    let dir = std::env::temp_dir();
-    let path = dir.join(format!("test_get_summaries_{}.csv", std::process::id()));
-
-    struct Guard(std::path::PathBuf);
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _guard = Guard(path.clone());
+    let (path, _guard) = arquivo_temp("summaries");
 
     let chave_nfe = mock_chave("1111111111111111111155");
     let chave_cte = mock_chave("2222222222222222222257");
@@ -238,21 +192,11 @@ fn teste_get_summaries_filtra_canceladas_e_seleciona_maior_valor() {
             ..mock_colunas(chave_cte)
         },
     ];
+    escrever_csv(&path, &rows);
 
-    {
-        let mut wtr = csv::WriterBuilder::new()
-            .delimiter(b';')
-            .has_headers(true)
-            .from_path(&path)
-            .unwrap();
-        for r in &rows {
-            wtr.serialize(r).unwrap();
-        }
-        wtr.flush().unwrap();
-    }
-
-    let config = mock_config_padrao();
-    let (ctes, nfes) = get_summaries(&path, &config).unwrap();
+    let config = mock_config();
+    let mut info = Informacoes::default();
+    let (ctes, nfes) = get_summaries(&path, &config, &mut info).unwrap();
 
     let nfe_sum = nfes.get(&chave_nfe).unwrap();
     assert_eq!(nfe_sum.num_de_itens, 2);
@@ -269,4 +213,60 @@ fn teste_get_summaries_filtra_canceladas_e_seleciona_maior_valor() {
         DocMetadata::Cte(m) => assert_eq!(m.observacoes_gerais, "OBS CTE"),
         _ => panic!("Esperado DocMetadata::Cte"),
     }
+}
+
+/// Regressão: relações não dependem do valor do item (filtro DELTA).
+#[test]
+fn teste_relacoes_independem_do_valor_do_item() {
+    let (path, _guard) = arquivo_temp("valor_zero");
+    let nfe = mock_chave("1111111111111111111155");
+    let cte = mock_chave("2222222222222222222257");
+
+    let rows = vec![Colunas {
+        valor_item: "0,00".into(),
+        chave_de_acesso: nfe.as_str().into(),
+        ..mock_colunas(cte)
+    }];
+    escrever_csv(&path, &rows);
+
+    let config = mock_config();
+    let mut info = Informacoes::default();
+    let (ctes, _nfes) = get_summaries(&path, &config, &mut info).unwrap();
+
+    assert!(ctes.is_empty()); // sem resumo: valor < DELTA
+    assert_eq!(info.cte_nfes[&cte], HashSet::from([nfe])); // relação preservada
+}
+
+/// Regressão: documentos cancelados não geram resumos nem relações.
+#[test]
+fn teste_relacoes_ignoram_documentos_cancelados() {
+    let (path, _guard) = arquivo_temp("cancelada_rel");
+    let nfe = mock_chave("1111111111111111111155");
+    let cte = mock_chave("2222222222222222222257");
+
+    let rows = vec![Colunas {
+        cancelada: "Sim".into(),
+        valor_item: "100,00".into(),
+        chave_de_acesso: nfe.as_str().into(),
+        ..mock_colunas(cte)
+    }];
+    escrever_csv(&path, &rows);
+
+    let config = mock_config();
+    let mut info = Informacoes::default();
+    let (ctes, nfes) = get_summaries(&path, &config, &mut info).unwrap();
+
+    assert!(ctes.is_empty() && nfes.is_empty());
+    assert!(info.cte_nfes.is_empty() && info.nfe_ctes.is_empty());
+}
+
+/// Regressão (fix02): DocSummary deve existir e ser exportado pelo crate.
+/// Se a struct for removida acidentalmente, este teste deixa de compilar.
+#[test]
+fn teste_doc_summary_existe_e_default() {
+    let s = DocSummary::default();
+    assert_eq!(s.num_de_itens, 0);
+    assert_eq!(s.item_valor_total, 0.0);
+    assert_eq!(s.item_valor_maximo, 0.0);
+    assert!(s.metadata.is_none());
 }

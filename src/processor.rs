@@ -26,7 +26,7 @@ pub enum DocMetadata {
 
 /// Sumarizar informações de Documentos Fiscais.
 ///
-/// Armazena (considera apenas o itens de valores não nulos):
+/// Armazena (considera apenas itens de valores não nulos):
 /// - número de itens;
 /// - valor total;
 /// - valor máximo do item;
@@ -39,15 +39,21 @@ pub struct DocSummary {
     pub metadata: Option<DocMetadata>,
 }
 
-/// Reter informações (DocSummary) do item de valor máximo da chave (NF-e ou CT-e).
+/// Sumarizar informações de Documentos Fiscais e coletar as relações
+/// NFe <-> CTe diretamente do CSV (sem arquivos externos).
 ///
-/// - O arquivo é lido.
-/// - Linhas inválidas/canceladas são puladas.
-/// - Os dados são bifurcados em dois destinos.
-/// - O "melhor" item (valor máximo) é preservado.
+/// Armazena (considera apenas itens de valores não nulos):
+/// - número de itens;
+/// - valor total;
+/// - valor máximo do item;
+/// - metadata do item de maior valor da chave.
+///
+/// As relações são coletadas de todas as linhas ativas, independentemente
+/// do valor do item, e consolidadas ao final (transitividade + índice invertido).
 pub fn get_summaries(
     path: &Path,
     config: &Config,
+    info: &mut Informacoes,
 ) -> SpedResult<(HashMap<Chave, DocSummary>, HashMap<Chave, DocSummary>)> {
     let mut cte_summaries: HashMap<Chave, DocSummary> = HashMap::new();
     let mut nfe_summaries: HashMap<Chave, DocSummary> = HashMap::new();
@@ -61,6 +67,9 @@ pub fn get_summaries(
         if row.chave_cancelada() {
             continue;
         }
+
+        // Relações não dependem do valor do item.
+        info.coletar_relacoes(&row);
 
         let valor = match row.get_valor_do_item() {
             Some(v) if v.abs() >= DELTA => v.abs(),
@@ -92,14 +101,16 @@ pub fn get_summaries(
         }
     }
 
+    info.consolidar();
+
     if config.verbose {
         println!(
             " -> CT-es Processados: {}",
-            fmt_milhares(cte_summaries.len()),
+            fmt_milhares(cte_summaries.len())
         );
         println!(
             " -> NF-es Processadas: {}",
-            fmt_milhares(nfe_summaries.len()),
+            fmt_milhares(nfe_summaries.len())
         );
     }
 
