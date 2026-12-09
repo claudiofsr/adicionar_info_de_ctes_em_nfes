@@ -367,7 +367,7 @@ fn teste_chave_sem_aspas_e_sem_apostrofos_mesmo_em_entrada_legada() {
 }
 
 /// Regressão: a higienização de espaços e caracteres de controle é responsabilidade
-/// exclusiva do `read-xml --clean-spaces`; campos originais são preservados intactos.
+/// exclusiva do `read-xml --collapse-spaces`; campos originais são preservados intactos.
 #[test]
 fn teste_campos_originais_preservados_sem_alteracao() {
     let (input_path, mut guard) = arquivo_temp("preserva_campos");
@@ -440,7 +440,7 @@ fn teste_chave_isolada_normalizada_sem_apostrofos_e_lista_preservada() {
     assert!(texto.contains(&lista));
 }
 
-/// Integração completa com layout real emitido pelo `read-xml -catbr --clean-spaces`:
+/// Integração completa com layout real emitido pelo `read-xml -catbr --collapse-spaces`:
 /// valores numéricos nativos (1000.00), chaves sem apóstrofos e CT-e complementar
 /// correlacionado na coluna `chave_de_acesso`.
 #[test]

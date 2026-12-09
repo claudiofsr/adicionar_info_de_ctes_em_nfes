@@ -8,7 +8,7 @@ Ferramenta em Rust que **enriquece o CSV consolidado de Documentos Fiscais** (ge
   XMLs (.zip / .xml)
         │
         ▼
-  1. read-xml -catbr --clean-spaces
+  1. read-xml -catbr --collapse-spaces
         │  gera documentos_fiscais-{ctes,nfes}.csv (56 colunas, higienizado e sem apóstrofos)
         ▼
   2. reter_linhas_com_info_das_chaves -e EFD.csv
@@ -32,7 +32,7 @@ Ferramenta em Rust que **enriquece o CSV consolidado de Documentos Fiscais** (ge
    - Resume cada chave ativa: quantidade de itens, valor total (`Valor da Nota Proporcional`, no formato numérico nativo `1234.56` emitido pelo `read-xml`) e os metadados do item de maior valor.
 
 2. **Passagem 2 (`enriquecer_arquivo`)**:
-   - Preserva os campos textuais originais (a limpeza de espaços múltiplos, `\n` e `\t` é responsabilidade exclusiva do `read-xml --clean-spaces`).
+   - Preserva os campos textuais originais (a limpeza de espaços múltiplos, `\n` e `\t` é responsabilidade exclusiva do `read-xml --collapse-spaces`).
    - **Em linhas de NF-e**: atualiza `Inf. NFe - Chave de acesso` com o resumo dos CT-es relacionados (ordenados pelo maior valor) e anexa até `--max-info` ocorrências das **16 colunas de CT-e** (`[Info do CT-e: ...]`), ignorando campos `<N/D>` e respeitando `--max-char`.
    - **Em linhas de CT-e**: atualiza `Inf. NFe - Chave de acesso` com o resumo das NF-es transportadas e anexa até `--max-info` ocorrências das **10 colunas de NF-e** (`[Info da NF-e: ...]`), além de sobrescrever `Código NCM` quando o CT-e estiver zerado (`00000000`) e a NF-e possuir NCM válido.
    - Garante chaves de 44 dígitos **sem aspas e sem apóstrofos** na saída.

@@ -4,7 +4,7 @@ authors = ["Claudio F S Rodrigues <claudiofsrodrigues@gmail.com>"]
 description = "Adicionar informações de CTes em NFes (e vice-versa)"
 repository = "https://github.com/claudiofsr/adicionar_info_de_ctes_em_nfes"
 keywords = ["csv", "Sped", "correlações", "transitividade"]
-version = "0.2.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.0"
 
