@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
 
 use crate::{Chave, Colunas, KeyMap};
 
@@ -42,116 +45,32 @@ impl Informacoes {
         }
     }
 
-    /// Consolida as relações coletadas: transitividade dos complementares,
-    /// propagação das NF-es e índice invertido NFe -> CT-es.
+    /// Consolida as relações coletadas: componentes conexas de CT-es (Union-Find),
+    /// propagação das NF-es por componente e índice invertido NF-e -> CT-es.
+    ///
+    /// ```
+    /// use adicionar_info_de_ctes_em_nfes::{Chave, Informacoes};
+    ///
+    /// let a = Chave::new("11111111111111111111571111111111111111111111").unwrap();
+    /// let b = Chave::new("22222222222222222222572222222222222222222222").unwrap();
+    /// let c = Chave::new("33333333333333333333573333333333333333333333").unwrap();
+    /// let nfe = Chave::new("44444444444444444444554444444444444444444444").unwrap();
+    ///
+    /// let mut info = Informacoes::default();
+    /// info.cte_nfes.entry(a).or_default().insert(nfe);
+    /// info.cte_complementar.entry(a).or_default().insert(b);
+    /// info.cte_complementar.entry(b).or_default().insert(c);
+    ///
+    /// info.consolidar();
+    ///
+    /// // A NF-e do primeiro CT-e alcança toda a cadeia A -> B -> C.
+    /// assert!(info.cte_nfes[&c].contains(&nfe));
+    /// assert_eq!(info.nfe_ctes[&nfe].len(), 3);
+    /// ```
     pub fn consolidar(&mut self) {
-        self.expandir_cte_complementar();
-        self.propagar_nfes_para_cte_complementares();
+        let componentes = self.componentes_cte();
+        self.propagar_nfes_por_componentes(&componentes);
         self.get_nfe_ctes();
-    }
-
-    /// Expande as relações de transitividade entre CT-es complementares.
-    ///
-    /// Cadeias de complementos (A -> B -> C) formam um componente conectado;
-    /// ao final, cada membro referencia todos os demais (clique).
-    /// Complexidade O(V + E) via busca em profundidade (DFS).
-    ///
-    /// ```
-    /// use adicionar_info_de_ctes_em_nfes::{Chave, Informacoes};
-    ///
-    /// let c1 = Chave::new("11111111111111111111571111111111111111111111").unwrap();
-    /// let c2 = Chave::new("22222222222222222222572222222222222222222222").unwrap();
-    /// let c3 = Chave::new("33333333333333333333573333333333333333333333").unwrap();
-    ///
-    /// let mut info = Informacoes::default();
-    /// info.cte_complementar.entry(c1).or_default().insert(c2);
-    /// info.cte_complementar.entry(c2).or_default().insert(c3);
-    ///
-    /// info.expandir_cte_complementar();
-    ///
-    /// assert!(info.cte_complementar[&c1].contains(&c3));
-    /// assert!(info.cte_complementar[&c3].contains(&c1));
-    /// assert_eq!(info.cte_complementar[&c1].len(), 2);
-    /// ```
-    pub fn expandir_cte_complementar(&mut self) {
-        // Simetrização do grafo (bidirecionalidade).
-        let mut adj: HashMap<Chave, HashSet<Chave>> = HashMap::new();
-        for (u, neighbors) in self.cte_complementar.drain() {
-            for v in neighbors {
-                adj.entry(u).or_default().insert(v);
-                adj.entry(v).or_default().insert(u);
-            }
-        }
-
-        let mut visited = HashSet::new();
-        let keys: Vec<Chave> = adj.keys().copied().collect();
-
-        for node in keys {
-            if visited.contains(&node) {
-                continue;
-            }
-
-            // Componente conectado via DFS.
-            let mut group = Vec::new();
-            let mut stack = vec![node];
-            while let Some(current) = stack.pop() {
-                if visited.insert(current) {
-                    group.push(current);
-                    if let Some(neighbors) = adj.get(&current) {
-                        stack.extend(neighbors.iter().copied());
-                    }
-                }
-            }
-
-            // Clique: todos com todos, exceto si mesmos.
-            if group.len() > 1 {
-                let full_group_set: HashSet<Chave> = group.iter().copied().collect();
-                for member in group {
-                    let mut others = full_group_set.clone();
-                    others.remove(&member);
-                    if !others.is_empty() {
-                        self.cte_complementar.insert(member, others);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Propaga as NF-es de cada CT-e para os seus complementares.
-    ///
-    /// ```
-    /// use adicionar_info_de_ctes_em_nfes::{Chave, Informacoes};
-    ///
-    /// let cte_pai = Chave::new("11111111111111111111571111111111111111111111").unwrap();
-    /// let cte_comp = Chave::new("22222222222222222222572222222222222222222222").unwrap();
-    /// let nfe = Chave::new("33333333333333333333553333333333333333333333").unwrap();
-    ///
-    /// let mut info = Informacoes::default();
-    /// info.cte_nfes.entry(cte_pai).or_default().insert(nfe);
-    /// info.cte_complementar.entry(cte_pai).or_default().insert(cte_comp);
-    ///
-    /// info.propagar_nfes_para_cte_complementares();
-    ///
-    /// assert!(info.cte_nfes[&cte_comp].contains(&nfe));
-    /// ```
-    pub fn propagar_nfes_para_cte_complementares(&mut self) {
-        let mut updates: HashMap<Chave, HashSet<Chave>> = HashMap::new();
-        for (cte, nfes) in &self.cte_nfes {
-            if let Some(complements) = self.cte_complementar.get(cte) {
-                for &comp in complements {
-                    updates
-                        .entry(comp)
-                        .or_default()
-                        .extend(nfes.iter().copied());
-                }
-            }
-        }
-        for (target_cte, new_nfes) in updates {
-            self.cte_nfes
-                .entry(target_cte)
-                .or_default()
-                .extend(new_nfes);
-        }
     }
 
     /// Gera o índice invertido NFe -> CT-es.
@@ -160,6 +79,126 @@ impl Informacoes {
         for (&cte, nfes) in &self.cte_nfes {
             for &nfe in nfes {
                 self.nfe_ctes.entry(nfe).or_default().insert(cte);
+            }
+        }
+    }
+
+    /// Componentes conexas de CT-es correlacionados via Union-Find (DSU).
+    ///
+    /// Tempo `O(V + E * α(V))` e memória `O(V)`: substitui a materialização de
+    /// cliques completos (`O(k²)`), que explodia em cadeias longas de
+    /// complementares, redespachos e subcontratações.
+    fn componentes_cte(&self) -> Vec<Vec<Chave>> {
+        fn intern(
+            chave: Chave,
+            ids: &mut HashMap<Chave, usize>,
+            chaves: &mut Vec<Chave>,
+            dsu: &mut DisjointSet,
+        ) -> usize {
+            if let Some(&id) = ids.get(&chave) {
+                return id;
+            }
+            let id = dsu.make_set();
+            ids.insert(chave, id);
+            chaves.push(chave);
+            id
+        }
+
+        let mut ids: HashMap<Chave, usize> = HashMap::new();
+        let mut chaves: Vec<Chave> = Vec::new();
+        let mut dsu = DisjointSet::default();
+
+        // A união é simétrica por natureza: basta declarar a aresta uma vez.
+        for (&cte, relacionados) in &self.cte_complementar {
+            let u = intern(cte, &mut ids, &mut chaves, &mut dsu);
+            for &outro in relacionados {
+                let v = intern(outro, &mut ids, &mut chaves, &mut dsu);
+                dsu.union(u, v);
+            }
+        }
+
+        let mut grupos: HashMap<usize, Vec<Chave>> = HashMap::new();
+        for (id, &chave) in chaves.iter().enumerate() {
+            grupos.entry(dsu.find(id)).or_default().push(chave);
+        }
+
+        let mut componentes: Vec<Vec<Chave>> = grupos
+            .into_values()
+            .filter(|membros| membros.len() > 1)
+            .map(|mut membros| {
+                membros.sort_unstable();
+                membros
+            })
+            .collect();
+        componentes.sort_unstable();
+        componentes
+    }
+
+    /// Cada CT-e da componente passa a referenciar a união das NF-es de todos os membros.
+    fn propagar_nfes_por_componentes(&mut self, componentes: &[Vec<Chave>]) {
+        for membros in componentes {
+            let mut nfes: HashSet<Chave> = HashSet::new();
+            for cte in membros {
+                if let Some(do_cte) = self.cte_nfes.get(cte) {
+                    nfes.extend(do_cte.iter().copied());
+                }
+            }
+            if nfes.is_empty() {
+                continue;
+            }
+            for cte in membros {
+                self.cte_nfes
+                    .entry(*cte)
+                    .or_default()
+                    .extend(nfes.iter().copied());
+            }
+        }
+    }
+}
+
+/// Union-Find (DSU) com compressão iterativa de caminho e união por rank.
+///
+/// `find` é iterativo (sem recursão), portanto seguro contra estouro de pilha
+/// em cadeias de dezenas de milhares de CT-es.
+#[derive(Debug, Default)]
+struct DisjointSet {
+    parent: Vec<usize>,
+    rank: Vec<u8>,
+}
+
+impl DisjointSet {
+    fn make_set(&mut self) -> usize {
+        let id = self.parent.len();
+        self.parent.push(id);
+        self.rank.push(0);
+        id
+    }
+
+    fn find(&mut self, i: usize) -> usize {
+        let mut raiz = i;
+        while raiz != self.parent[raiz] {
+            raiz = self.parent[raiz];
+        }
+        let mut atual = i;
+        while atual != raiz {
+            let proximo = self.parent[atual];
+            self.parent[atual] = raiz;
+            atual = proximo;
+        }
+        raiz
+    }
+
+    fn union(&mut self, i: usize, j: usize) {
+        let (a, b) = (self.find(i), self.find(j));
+        if a == b {
+            return;
+        }
+        match self.rank[a].cmp(&self.rank[b]) {
+            Ordering::Less => self.parent[a] = b,
+            Ordering::Greater => self.parent[b] = a,
+            Ordering::Equal => {
+                self.parent[a] = b;
+                self.rank[b] = self.rank[b].saturating_add(1);
             }
         }
     }
@@ -320,5 +359,147 @@ mod tests {
         assert_eq!(info.cte_nfes[&cte_a], HashSet::from([nfe]));
         assert_eq!(info.cte_complementar[&cte_a], HashSet::from([cte_b]));
         assert_eq!(info.cte_complementar[&cte_b], HashSet::from([cte_a]));
+    }
+
+    /// Regressão O(k²): cadeia longa de complementares propaga a NF-e a todos os
+    /// membros sem materializar o clique (que teria N*(N-1) entradas de adjacência).
+    #[test]
+    fn cadeia_longa_de_complementares_nao_materializa_clique() {
+        const N: usize = 300;
+        let ctes: Vec<Chave> = (0..N)
+            .map(|i| mock_chave(&format!("1111111111111111111157{i:022}")))
+            .collect();
+        let nfe = mock_chave("3333333333333333333355");
+
+        let mut info = Informacoes::default();
+        for par in ctes.windows(2) {
+            info.cte_complementar
+                .entry(par[0])
+                .or_default()
+                .insert(par[1]);
+        }
+        info.cte_nfes.entry(ctes[0]).or_default().insert(nfe);
+
+        info.consolidar();
+
+        for cte in &ctes {
+            assert_eq!(info.cte_nfes[cte], HashSet::from([nfe]));
+        }
+        assert_eq!(info.nfe_ctes[&nfe].len(), N);
+
+        // A adjacência declarada permanece linear: N-1 arestas, não N*(N-1).
+        let arestas: usize = info.cte_complementar.values().map(HashSet::len).sum();
+        assert_eq!(arestas, N - 1);
+    }
+
+    /// Componentes independentes e singleton não trocam NF-es entre si.
+    #[test]
+    fn componentes_independentes_nao_compartilham_nfes() {
+        let a1 = mock_chave("1111111111111111111157");
+        let a2 = mock_chave("2222222222222222222257");
+        let b1 = mock_chave("3333333333333333333357");
+        let b2 = mock_chave("4444444444444444444457");
+        let isolado = mock_chave("5555555555555555555557");
+        let nfe_a = mock_chave("1111111111111111111155");
+        let nfe_b = mock_chave("2222222222222222222255");
+        let nfe_iso = mock_chave("3333333333333333333355");
+
+        let mut info = Informacoes::default();
+        info.cte_complementar.entry(a1).or_default().insert(a2);
+        info.cte_complementar.entry(b1).or_default().insert(b2);
+        info.cte_complementar.insert(isolado, HashSet::new());
+        info.cte_nfes.entry(a1).or_default().insert(nfe_a);
+        info.cte_nfes.entry(b2).or_default().insert(nfe_b);
+        info.cte_nfes.entry(isolado).or_default().insert(nfe_iso);
+
+        info.consolidar();
+
+        assert_eq!(info.cte_nfes[&a1], HashSet::from([nfe_a]));
+        assert_eq!(info.cte_nfes[&a2], HashSet::from([nfe_a]));
+        assert_eq!(info.cte_nfes[&b1], HashSet::from([nfe_b]));
+        assert_eq!(info.cte_nfes[&b2], HashSet::from([nfe_b]));
+        assert_eq!(info.cte_nfes[&isolado], HashSet::from([nfe_iso]));
+        assert_eq!(info.nfe_ctes[&nfe_a], HashSet::from([a1, a2]));
+        assert_eq!(info.nfe_ctes[&nfe_b], HashSet::from([b1, b2]));
+        assert_eq!(info.nfe_ctes[&nfe_iso], HashSet::from([isolado]));
+    }
+
+    /// Oráculo ingênuo: fecho transitivo por busca em pilha sobre a adjacência declarada.
+    fn alcance(arestas: &KeyMap, inicio: Chave) -> HashSet<Chave> {
+        let mut vizinhos: HashMap<Chave, Vec<Chave>> = HashMap::new();
+        for (&de, paras) in arestas {
+            for &para in paras {
+                vizinhos.entry(de).or_default().push(para);
+                vizinhos.entry(para).or_default().push(de);
+            }
+        }
+        let mut visitados = HashSet::from([inicio]);
+        let mut pilha = vec![inicio];
+        while let Some(atual) = pilha.pop() {
+            for &v in vizinhos.get(&atual).into_iter().flatten() {
+                if visitados.insert(v) {
+                    pilha.push(v);
+                }
+            }
+        }
+        visitados
+    }
+
+    /// Guarda ampla: em 200 grafos pseudoaleatórios, o resultado do DSU coincide
+    /// com o do oráculo, e o índice invertido é consistente com o direto.
+    #[test]
+    fn propriedade_componentes_coincidem_com_busca_ingenua() {
+        const N: usize = 12;
+        let ctes: Vec<Chave> = (0..N)
+            .map(|i| mock_chave(&format!("1111111111111111111157{i:022}")))
+            .collect();
+        let nfes: Vec<Chave> = (0..6)
+            .map(|i| mock_chave(&format!("3333333333333333333355{i:022}")))
+            .collect();
+
+        let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+        let mut proximo = |limite: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng % limite as u64) as usize
+        };
+
+        for _ in 0..200 {
+            let mut info = Informacoes::default();
+            for _ in 0..proximo(14) {
+                let (a, b) = (proximo(N), proximo(N));
+                if a != b {
+                    info.cte_complementar
+                        .entry(ctes[a])
+                        .or_default()
+                        .insert(ctes[b]);
+                }
+            }
+            for _ in 0..proximo(10) {
+                let (c, n) = (proximo(N), proximo(6));
+                info.cte_nfes.entry(ctes[c]).or_default().insert(nfes[n]);
+            }
+
+            let declarado = info.cte_complementar.clone();
+            let originais = info.cte_nfes.clone();
+            info.consolidar();
+
+            for &cte in &ctes {
+                let componente = alcance(&declarado, cte);
+                let esperado: HashSet<Chave> = componente
+                    .iter()
+                    .filter_map(|c| originais.get(c))
+                    .flatten()
+                    .copied()
+                    .collect();
+                let obtido = info.cte_nfes.get(&cte).cloned().unwrap_or_default();
+                assert_eq!(obtido, esperado, "NF-es de {cte}");
+            }
+
+            let direto: usize = info.cte_nfes.values().map(HashSet::len).sum();
+            let inverso: usize = info.nfe_ctes.values().map(HashSet::len).sum();
+            assert_eq!(direto, inverso);
+        }
     }
 }

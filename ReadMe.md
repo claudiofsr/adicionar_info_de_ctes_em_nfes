@@ -28,7 +28,7 @@ Ferramenta em Rust que **enriquece o CSV consolidado de Documentos Fiscais** (ge
    - Extrai as correlações diretamente do CSV (sem arquivos `.txt` externos):
      - **CT-e → NF-es**: chaves modelo `55` citadas em `Inf. NFe - Chave de acesso da NF-e`.
      - **CT-e ↔ CT-es**: chaves modelo `57` citadas exclusivamente em `Inf. NFe - Chave de acesso da NF-e` (extraídas das tags XML pelo `read-xml`, sem inferência de texto livre).
-   - Expande a transitividade entre CT-es complementares/relacionados, propaga as NF-es para toda a componente e constrói o índice invertido **NF-e → CT-es**.
+   - Calcula as componentes conexas de CT-es complementares/relacionados com **Union-Find (DSU)** em `O(V + E·α(V))` e memória `O(V)` (sem materializar cliques `O(k²)`), propaga as NF-es para toda a componente e constrói o índice invertido **NF-e → CT-es**.
    - Resume cada chave ativa: quantidade de itens, valor total (`Valor da Nota Proporcional`, no formato numérico nativo `1234.56` emitido pelo `read-xml`) e os metadados do item de maior valor.
 
 2. **Passagem 2 (`enriquecer_arquivo`)**:
